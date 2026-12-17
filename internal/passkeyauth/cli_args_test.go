@@ -1,7 +1,10 @@
 package passkeyauth
 
 import (
+	"bytes"
 	"flag"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,4 +62,27 @@ func TestDefinedFlagsStillParse(t *testing.T) {
 	fs, _ = newTestFlags()
 	_, err = parseInterspersed(fs, []string{"alice", "--ttl", "soon"})
 	assert.Error(t, err, "a defined flag with a bad value is still an error")
+}
+
+// The dash-prefixed ID handling must not swallow a request for help.
+func TestSubcommandHelpPrintsUsage(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "accounts.db")
+	for _, args := range [][]string{
+		{"add", "-h"},
+		{"add", "--help"},
+		{"list", "-h"},
+		{"revoke", "alice", "--help"},
+		{"delete", "alice", "--yes", "-h"},
+	} {
+		var out bytes.Buffer
+		err := Command(append(args, "--db", db), strings.NewReader(""), &out,
+			CommandOptions{Program: "test user", DefaultOrigin: testOrigin})
+		require.NoError(t, err, args)
+		assert.Contains(t, out.String(), "Usage: test user <command>", args)
+	}
+	assert.NoFileExists(t, db, "help must not run the command")
+	fs, _ := newTestFlags()
+	pos, err := parseInterspersed(fs, []string{"alice", "--", "-h"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alice", "-h"}, pos, "after -- it is an argument")
 }

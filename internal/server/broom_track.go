@@ -33,6 +33,7 @@ type broomTrackSpan struct {
 	DistanceMeters float64               `json:"distanceMeters"`
 	Matched        bool                  `json:"matched"`
 	Surface        string                `json:"surface,omitempty"`
+	Tracktype      string                `json:"tracktype,omitempty"`
 	Road           *broom.RoadAttributes `json:"road,omitempty"`
 }
 
@@ -80,7 +81,7 @@ func broomTrackSpans(annotation *broom.TrackAnnotation) []broomTrackSpan {
 			// Direction relative to the OSM way says nothing about access and
 			// would stop otherwise identical neighbours merging.
 			road.Reversed = false
-			next.Matched, next.Surface, next.Road = true, span.Match.Surface, &road
+			next.Matched, next.Surface, next.Tracktype, next.Road = true, span.Match.Surface, span.Match.Tracktype, &road
 		}
 		if n := len(result); n > 0 && sameTrackTags(result[n-1], next) && result[n-1].End == next.Start {
 			result[n-1].End = next.End
@@ -93,7 +94,7 @@ func broomTrackSpans(annotation *broom.TrackAnnotation) []broomTrackSpan {
 }
 
 func sameTrackTags(a, b broomTrackSpan) bool {
-	if a.Matched != b.Matched || a.Surface != b.Surface || (a.Road == nil) != (b.Road == nil) {
+	if a.Matched != b.Matched || a.Surface != b.Surface || a.Tracktype != b.Tracktype || (a.Road == nil) != (b.Road == nil) {
 		return false
 	}
 	return a.Road == nil || *a.Road == *b.Road

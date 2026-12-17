@@ -7,6 +7,8 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-permission android:name="android.permission.VIBRATE" />
   <application android:allowBackup="false" android:icon="@mipmap/overland_launcher" android:roundIcon="@mipmap/overland_launcher" android:label="Overland" android:supportsRtl="true" android:theme="@style/Theme.WailsApp" android:networkSecurityConfig="@xml/network_security_config">
     <activity android:name="com.wails.app.MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
       <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
@@ -38,5 +40,6 @@
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
     </provider>
     <service android:name="com.wails.app.WailsForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
+    <service android:name="com.wails.app.RideService" android:exported="false" android:foregroundServiceType="location" />
   </application>
 </manifest>

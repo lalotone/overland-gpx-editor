@@ -4,6 +4,7 @@ import { ACCESS_CLASSES, accessDefinition } from '../lib/access'
 import type { AccessReport, AccessStretch } from '../lib/access'
 import type { FuelLeg, FuelRangePlan, FuelRangeSettings } from '../lib/fuelRange'
 import type { RoutingDataStatus, RuntimeConfig } from '../lib/offline'
+import type { RoughnessShare, RoughnessSummary } from '../lib/roughness'
 import { surfaceDefinition } from '../lib/surface'
 import type { SurfaceSummary } from '../lib/surface'
 import { annotateTrack } from '../lib/trackSurface'
@@ -149,6 +150,60 @@ export function SurfaceBreakdown({
           out of the unpaved share rather than assumed sealed. </>
         )}
         {matched && 'Read by matching the track to the routing region; the GPX itself is unchanged.'}
+      </p>
+    </div>
+  )
+}
+
+/* -- Roughness -------------------------------------------------------- */
+
+function RoughnessShares({ title, shares, totalKm }: { title: string; shares: RoughnessShare[]; totalKm: number }) {
+  return (
+    <>
+      <h4 className="insight-subtitle">{title}</h4>
+      <div className="insight-bar" aria-hidden="true">
+        {shares.map(share => (
+          <span key={share.id} style={{ flexGrow: share.km / totalKm, background: share.color }}
+            title={`${share.label} — ${formatLength(share.km)}`} />
+        ))}
+      </div>
+      <ul className="insight-legend" aria-label={title}>
+        {shares.map(share => (
+          <li key={share.id} title={share.hint}>
+            <span className="insight-swatch" style={{ background: share.color }} />
+            <span className="insight-legend-label">{share.label}</span>
+            <span className="insight-legend-value">{formatLength(share.km)}</span>
+            <span className="insight-legend-share">{((share.km / totalKm) * 100).toFixed(0)}%</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+/** Smoothness and track grade, each read only from its own OSM tag. */
+export function RoughnessBreakdown({ summary }: { summary: RoughnessSummary }) {
+  if (!(summary.totalKm > 0)) return null
+  if (!(summary.smoothnessKm > 0) && !(summary.gradedKm > 0)) {
+    return (
+      <div className="insight roughness">
+        <h4 className="insight-subtitle">Roughness</h4>
+        <p className="insight-note">No way here has a smoothness or track grade tag, so how rough it is remains unknown.</p>
+      </div>
+    )
+  }
+  return (
+    <div className="insight roughness">
+      {summary.smoothnessKm > 0 && (
+        <RoughnessShares title="Roughness" shares={summary.smoothness} totalKm={summary.totalKm} />
+      )}
+      {summary.gradedKm > 0 && (
+        <RoughnessShares title={`Track firmness · ${formatLength(summary.gradedKm)} graded`}
+          shares={summary.grades} totalKm={summary.gradedKm} />
+      )}
+      <p className="insight-note">
+        From OpenStreetMap smoothness and track grade tags, which many ways lack.
+        {summary.smoothnessKm === 0 && ' No smoothness is tagged here.'} Rain and wear change both.
       </p>
     </div>
   )

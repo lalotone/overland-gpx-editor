@@ -52,6 +52,9 @@ Applies to any loaded track, with undo:
 
 - **Select range** on the profile, then **Crop** to it or **Split** there.
 - **Stages** — cut a long route into roughly equal daily distances.
+- **Join** another track onto the end, from the same file or the library. The gap
+  between them is measured and named, since it becomes distance nobody rode.
+  Times are kept only when both recordings form one timeline.
 - **Reverse**.
 - **Simplify** to a point budget (Douglas-Peucker), for GPS units that cap
   track points and silently truncate beyond it.
@@ -90,6 +93,10 @@ Applies to any loaded track, with undo:
   dirt ones, so counting segments reports the opposite of the truth.
 - **Headline "% unpaved"**, plus a legend keying each colour to its surface.
 - **Colour the route by surface** on the map, alongside gradient and altitude.
+- **Roughness** beside the surface, for planned routes and loaded tracks: OSM
+  `smoothness` as one breakdown and track grade (`tracktype`, how firm a track
+  is) as another. Neither is guessed from the other, and untagged distance is
+  shown as such.
 - Untagged edges are reported as **Unknown** and counted towards neither side,
   never quietly assumed sealed. Surface is only as good as the OSM tagging.
 - Long routes are cut into chunks under the server's 200 km trace limit and
@@ -127,6 +134,16 @@ before you open it, and the map re-frames the track beside it.
 The Android app has the same checks in its **Route details** sheet (planned
 routes and opened tracks) and the same nearby search around the map centre; see
 [mobile/README.md](mobile/README.md).
+
+## Ride mode (Android)
+
+- **Follow a route** on a live map: distance and climb left, next fuel and
+  water, and an off-route alert (banner, vibration and tone) after three
+  consecutive fixes away from the line. Out-and-back and looping routes keep
+  your place by progress and direction of travel.
+- **Record a ride** with or without a route. It carries on with the screen off
+  or another app open, and an interrupted ride is offered again at the next
+  launch. See [mobile/README.md](mobile/README.md).
 
 ## POIs — fuel, drinking water, campsites
 
@@ -293,11 +310,8 @@ the service is down, the OSM fuel layer answers as before.
 
 ## Not done yet
 
-- **`tracktype`/`smoothness` presentation** — Broom returns these OSM road
-  attributes, but the planner does not yet display a roughness breakdown.
 - **Arbitrary public raster basemap packs** — provider policies prohibit them;
   bounded OpenFreeMap vector packs are the supported exception.
 - **Gates and seasonal closures** — barrier nodes and `:conditional` access
   are not in Broom's per-edge attributes, so access warnings do not cover them.
 - **Mobile layout** — the creation screen is still desktop-shaped.
-- **Track joining in the UI** (`joinTracks` exists in `lib/edit.ts`).

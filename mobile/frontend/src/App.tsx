@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type L from 'leaflet'
 import { parseGPX, fromGpxFilename, toGpxFilename } from '../../../src/lib/gpx'
 import {
+  describeJoin,
+  joinTracks,
   reverseTrack,
   trimTrack,
   splitTrack,
@@ -39,7 +41,7 @@ import { MapIcon } from '../../../src/components/mapIcons'
 import { AroundAreaCache, aroundCategory, ON_ROUTE_M, routeOffsets, searchAround } from '../../../src/lib/around'
 import type { AroundCategory, AroundPoi } from '../../../src/lib/around'
 import { cumulativeDistanceKm } from '../../../src/lib/geo'
-import { Marker, Popup } from 'react-leaflet'
+import { Marker, Polyline, Popup } from 'react-leaflet'
 import Leaflet from 'leaflet'
 
 /** "You are here": a dot with a soft ring, the convention every map app uses. */
@@ -49,11 +51,24 @@ const myLocationIcon = Leaflet.divIcon({
   iconSize: [44, 44],
   iconAnchor: [22, 22],
 })
+
+/** The same dot with an arrow once there is a direction to point in. */
+function ridingIcon(bearing: number | undefined) {
+  if (bearing === undefined) return myLocationIcon
+  return Leaflet.divIcon({
+    className: 'my-location riding',
+    html: `<svg viewBox="0 0 44 44" width="44" height="44" style="transform:rotate(${Math.round(bearing)}deg)"><path d="M22 6 34 36 22 29 10 36z" fill="#2f80ed" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>`,
+    iconSize: [44, 44],
+    iconAnchor: [22, 22],
+  })
+}
 import OfflineMapControl from './OfflineMapControl'
 import PlanPanel, { PlanHandle } from './PlanPanel'
 import { useIncomingGPX } from './useIncomingGPX'
 import { hideSplash, setSplashStatus, SPLASH_MAX_MS, whenSplashHidden } from './splash'
 import { setDarkChrome } from './chrome'
+import RidePanel from './RidePanel'
+import { useRide } from './useRide'
 
 const emptyCoordinates: Coordinate[] = []
 
@@ -152,6 +167,13 @@ export default function App() {
   const [rideOverlay, setRideOverlay] = useState<RideOverlay>({ access: [], fuel: null })
   /** Last position from "My location", shown until the app restarts. */
   const [myLocation, setMyLocation] = useState<Coordinate | null>(null)
+  /** Ride mode; `coordinates` is null when riding without a route. */
+  const [riding, setRiding] = useState<{ name: string | null; coordinates: Coordinate[] | null } | null>(null)
+  const [centred, setCentred] = useState(true)
+  const ride = useRide(riding !== null, riding?.coordinates ?? null, notify)
+  /** Segments of the finished recording already saved, so a retry never doubles them. */
+  const savedSegments = useRef(new Set<number>())
+  const [joinOpen, setJoinOpen] = useState(false)
   const aroundCache = useRef(new AroundAreaCache())
   const aroundAbort = useRef<AbortController | null>(null)
   const [around, setAround] = useState<(AroundState & { point: Coordinate }) | null>(null)
@@ -215,9 +237,11 @@ export default function App() {
   const routeKey = JSON.stringify([plan.points, plan.profile, plan.permit, routing?.generationId])
   const route = routeState.key === routeKey && routing?.ready ? routeState.result : undefined
   const showingPlan = tab === 'plan' || (tab !== 'library' && activeMap === 'plan')
-  const coordinates = showingPlan
+  const shownCoordinates = showingPlan
     ? (route?.coordinates ?? emptyCoordinates)
     : (document?.track.coordinates ?? emptyCoordinates)
+  // Re-planning in the background must not move the line being followed.
+  const coordinates = riding ? (riding.coordinates ?? emptyCoordinates) : shownCoordinates
   const pins = showingPlan ? [] : (document?.track.waypoints ?? [])
   /** User-triggered only: one search at a time, around the map centre. */
   const searchAroundHere = useCallback((point: Coordinate, radiusKm: number) => {
@@ -410,6 +434,8 @@ export default function App() {
   useEffect(() => {
     const back = (event: Event) => {
       if (dialog) setDialog(null)
+      else if (joinOpen) setJoinOpen(false)
+      else if (riding) setRiding(null)
       else if (routeInfoOpen) setRouteInfoOpen(false)
       else if (layersOpen) setLayersOpen(false)
       else if (choices.length) setChoices([])
@@ -422,7 +448,7 @@ export default function App() {
     }
     window.addEventListener('overland:back', back)
     return () => window.removeEventListener('overland:back', back)
-  }, [dialog, routeInfoOpen, layersOpen, choices, tools, expanded, planPanelOpen, tab])
+  }, [dialog, joinOpen, riding, routeInfoOpen, layersOpen, choices, tools, expanded, planPanelOpen, tab])
   useEffect(() => {
     if (tab === 'plan' && routeState.key === routeKey && routeState.error) notify(routeState.error)
   }, [tab, routeState.key, routeState.error, routeKey, notify])
@@ -603,6 +629,109 @@ export default function App() {
       if (currentDocument.current === document)
         edit(withElevations(document.track, result.elevations, result.interpolatedPoints))
     })
+  const joinFile = (filename: string) =>
+    void run(async () => {
+      if (!document) return
+      const response = await fetch(`/gpx/${encodeURIComponent(filename)}`)
+      if (!response.ok) throw new Error('Could not open track')
+      const parts = parseGPX(await response.text())
+      if (!parts.length) throw new Error('No usable track or route in this GPX.')
+      if (currentDocument.current !== document) return
+      let track = document.track
+      let gapKm = 0
+      let timesDropped = false
+      for (const part of parts) {
+        const result = joinTracks(track, part)
+        track = result.track
+        gapKm += result.gapKm
+        timesDropped ||= result.timesDropped
+      }
+      setJoinOpen(false)
+      edit(track)
+      notify(describeJoin({ gapKm, timesDropped }))
+    })
+
+  /* -- Ride mode -------------------------------------------------------- */
+
+  const startRiding = () => {
+    closeAround()
+    setLayersOpen(false)
+    setRouteInfoOpen(false)
+    setPlanPanelOpen(false)
+    setCentred(true)
+    setRiding(shownCoordinates.length > 1
+      ? { name: showingPlan ? plan.name : document!.track.name, coordinates: shownCoordinates }
+      : { name: null, coordinates: null })
+  }
+  useEffect(() => {
+    const view = map.current
+    if (!riding || !view) return
+    const release = () => setCentred(false)
+    view.on('dragstart', release)
+    return () => { view.off('dragstart', release) }
+  }, [riding])
+  const { fix } = ride
+  const firstFix = useRef(true)
+  useEffect(() => { firstFix.current = true }, [riding])
+  useEffect(() => {
+    if (!riding || !centred || !fix || !map.current) return
+    // Zoom in once, then leave the zoom to the rider.
+    const zoom = map.current.getZoom()
+    map.current.setView([fix.lat, fix.lon], firstFix.current ? Math.max(zoom, 15) : zoom, { animate: !firstFix.current })
+    firstFix.current = false
+  }, [riding, centred, fix])
+
+  /** Each unbroken segment is its own track: nobody recorded what lies between. */
+  const saveRide = (segments: Coordinate[][]) => {
+    const started = new Date(segments[0][0].time!)
+    const two = (value: number) => String(value).padStart(2, '0')
+    ask({
+      title: 'Save your ride',
+      initial: `Ride ${started.getFullYear()}-${two(started.getMonth() + 1)}-${two(started.getDate())} ${two(started.getHours())}.${two(started.getMinutes())}`,
+      message: segments.length > 1
+        ? `The recording was interrupted, so it is saved as ${segments.length} tracks. You can join them in Edit track.`
+        : undefined,
+      action: async (value) => {
+        for (const [index, points] of segments.entries()) {
+          if (savedSegments.current.has(index)) continue
+          const name = segments.length > 1 ? `${value} part ${index + 1}` : value
+          await saveTrack({
+            name,
+            filename: toGpxFilename(name),
+            coordinates: points,
+            elevations: points.map((p) => p.elevation ?? null),
+            waypoints: [],
+            time: points[0].time,
+          }, toGpxFilename(name), false)
+          savedSegments.current.add(index)
+        }
+        await ride.clear()
+        savedSegments.current.clear()
+      },
+      label: 'Save ride',
+    })
+  }
+  const stopRide = () =>
+    void run(async () => {
+      const segments = await ride.stop()
+      if (segments.length) saveRide(segments)
+      else {
+        await ride.clear()
+        notify('Nothing to save: no movement was recorded.')
+      }
+    })
+  const discardRide = () =>
+    ask({
+      title: 'Discard this ride?',
+      message: `The ${ride.totals.km.toFixed(1)} km recording will be deleted. This cannot be undone.`,
+      action: async () => {
+        await ride.clear()
+        savedSegments.current.clear()
+      },
+      label: 'Discard ride',
+    })
+  const unsavedRide = !ride.recording && ride.segments.length > 0 && !dialog && !shared.pending
+
   const locate = () =>
     void run(async () => {
       let point: Coordinate
@@ -665,17 +794,17 @@ export default function App() {
   const mapOnly = tab === 'explore' || tab === 'offline' || (tab === 'plan' && !planPanelOpen)
   return (
     <main
-      className={`mobile-app ${mapOnly ? 'map-only' : tab === 'plan' ? 'plan-open' : expanded ? 'sheet-expanded' : ''}`}
+      className={`mobile-app ${riding ? `riding ${riding.coordinates ? '' : 'ride-free'}` : mapOnly ? 'map-only' : tab === 'plan' ? 'plan-open' : expanded ? 'sheet-expanded' : ''}`}
     >
       <div className="map-stage">
         <MobileMap
           runtime={runtime}
           ready={runtimeReady}
           coordinates={coordinates}
-          points={tab === 'plan' ? plan.points : []}
+          points={tab === 'plan' && !riding ? plan.points : []}
           pins={pins}
           pois={pois}
-          surfaces={tab === 'plan' ? route?.surface.segments : undefined}
+          surfaces={tab === 'plan' && route?.coordinates === coordinates ? route.surface.segments : undefined}
           layer={layer}
           relief={relief}
           onView={onView}
@@ -690,7 +819,23 @@ export default function App() {
           {routeInfoOpen && rideOverlay.fuel && rideOverlay.fuel.warnings.length > 0 && (
             <FuelRangeMarkers coordinates={coordinates} cumKm={cumulativeDistanceKm(coordinates)} plan={rideOverlay.fuel} />
           )}
-          {myLocation && (
+          {ride.segments.map((segment, index) => (
+            <Polyline
+              key={index}
+              positions={segment.map((p) => [p.lat, p.lon] as [number, number])}
+              pathOptions={{ color: '#c0392b', weight: 4, opacity: 0.9 }}
+            />
+          ))}
+          {riding && fix && (
+            <Marker
+              position={[fix.lat, fix.lon]}
+              icon={ridingIcon((fix.speedKmh ?? 0) >= 5 ? fix.bearing : undefined)}
+              zIndexOffset={3000}
+              interactive={false}
+              opacity={ride.stale ? 0.5 : 1}
+            />
+          )}
+          {myLocation && !riding && (
             <Marker position={[myLocation.lat, myLocation.lon]} icon={myLocationIcon} zIndexOffset={2000} interactive={false} />
           )}
           {around?.result && <AroundRadius result={around.result} />}
@@ -713,7 +858,7 @@ export default function App() {
             )
           })}
         </MobileMap>
-        <header className="map-header">
+        {!riding && <header className="map-header">
           {tab === 'explore' ? (
             <div className="map-search">
               <form
@@ -778,7 +923,7 @@ export default function App() {
               </button>
             </>
           )}
-        </header>
+        </header>}
         <div className="map-actions">
           <button
             aria-label="Map layers"
@@ -789,16 +934,39 @@ export default function App() {
           >
             <Icon name="layers" />
           </button>
-          <button aria-label="My location" disabled={busy} onClick={locate}>
-            <Icon name="locate" />
-          </button>
+          {riding ? (
+            <button
+              aria-label="Centre on my position"
+              aria-pressed={centred}
+              className={centred ? 'selected' : ''}
+              onClick={() => setCentred(true)}
+            >
+              <Icon name="locate" />
+            </button>
+          ) : (
+            <button aria-label="My location" disabled={busy} onClick={locate}>
+              <Icon name="locate" />
+            </button>
+          )}
           <button
             aria-label="Fit track"
-            onClick={() => fit(coordinates.length ? coordinates : plan.points)}
+            onClick={() => {
+              setCentred(false)
+              fit(coordinates.length ? coordinates : riding ? ride.segments.flat() : plan.points)
+            }}
           >
             <Icon name="fit" />
           </button>
-          {(tab === 'explore' || tab === 'plan') && (
+          {!riding && tab !== 'offline' && (
+            <button
+              aria-label={ride.recording ? 'Ride mode, recording' : 'Ride mode'}
+              className={ride.recording ? 'recording' : ''}
+              onClick={startRiding}
+            >
+              <Icon name="ride" />
+            </button>
+          )}
+          {!riding && (tab === 'explore' || tab === 'plan') && (
             <button
               aria-label="What's around here"
               className={around ? 'selected' : ''}
@@ -815,7 +983,7 @@ export default function App() {
             </button>
           )}
         </div>
-        {tab === 'plan' && (
+        {tab === 'plan' && !riding && (
           <>
             <div className="map-crosshair" aria-hidden="true">
               <span />
@@ -853,7 +1021,7 @@ export default function App() {
             )}
           </>
         )}
-        {tab === 'explore' && (
+        {tab === 'explore' && !riding && (
           <div className="map-pois poi-chips">
             {POI_KINDS.map((kind) => (
               <button
@@ -1029,7 +1197,17 @@ export default function App() {
           />
         </section>
       )}
-      {tab === 'library' && (
+      {riding && (
+        <RidePanel
+          ride={ride}
+          name={riding.name}
+          runtime={runtime}
+          ready={runtimeReady}
+          onStop={stopRide}
+          onClose={() => setRiding(null)}
+        />
+      )}
+      {tab === 'library' && !riding && (
         <section className="bottom-sheet" aria-label={`${tab} panel`}>
           <button
             className="sheet-handle"
@@ -1249,6 +1427,10 @@ export default function App() {
                         <Icon name="library" />
                         <span>Day stages</span>
                       </button>
+                      <button onClick={() => setJoinOpen(true)} disabled={busy}>
+                        <Icon name="join" />
+                        <span>Join track</span>
+                      </button>
                     </div>
                     <div className="crop-card">
                       <h3>Keep the good part</h3>
@@ -1343,7 +1525,7 @@ export default function App() {
           </div>
         </section>
       )}
-      <nav className="bottom-nav" aria-label="Main navigation">
+      {!riding && <nav className="bottom-nav" aria-label="Main navigation">
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -1360,7 +1542,19 @@ export default function App() {
             <span>{item.label}</span>
           </button>
         ))}
-      </nav>
+      </nav>}
+      {unsavedRide && (
+        <aside className="incoming-gpx" aria-label="Unsaved ride">
+          <div>
+            <strong>Unsaved ride</strong>
+            <span>{ride.totals.km.toFixed(1)} km recorded</span>
+          </div>
+          <button className="text-button" disabled={busy} onClick={() => saveRide(ride.segments)}>Save ride</button>
+          <button className="icon-button" aria-label="Discard ride" disabled={busy} onClick={discardRide}>
+            <Icon name="trash" size={18} />
+          </button>
+        </aside>
+      )}
       {shared.pending && (
         <aside className="incoming-gpx" aria-label="Shared GPX">
           <div>
@@ -1440,6 +1634,29 @@ export default function App() {
                 </button>
               </div>
             ))}
+          </section>
+        </div>
+      )}
+      {joinOpen && document && (
+        <div className="modal-backdrop">
+          <section className="modal" role="dialog" aria-modal="true" aria-label="Join track">
+            <div className="section-heading">
+              <h2>Join track</h2>
+              <button className="icon-button" aria-label="Close join track" onClick={() => setJoinOpen(false)}>
+                <Icon name="close" />
+              </button>
+            </div>
+            <p className="muted">The track you pick is added after the end of this one. Its own file stays as it is.</p>
+            {files.filter((name) => name !== document.libraryFilename).map((name) => (
+              <button className="list-row" key={name} disabled={busy} onClick={() => joinFile(name)}>
+                <Icon name="mountain" />
+                <span>{fromGpxFilename(name)}</span>
+                <Icon name="plus" />
+              </button>
+            ))}
+            {!files.some((name) => name !== document.libraryFilename) && (
+              <p className="muted">There are no other tracks in your library.</p>
+            )}
           </section>
         </div>
       )}

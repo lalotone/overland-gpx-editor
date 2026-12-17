@@ -21,6 +21,7 @@ import {
   AnnotationStatus,
   FuelRangeMarkers,
   FuelRangeView,
+  RoughnessBreakdown,
   SurfaceBreakdown,
   useTrackAnnotation,
 } from './components/RideCheck'
@@ -37,6 +38,8 @@ import {
   fetchGroundElevation,
 } from './lib/elevation'
 import {
+  describeJoin,
+  joinTracks,
   reverseTrack,
   simplifyToMaxPoints,
   smoothTrackElevation,
@@ -56,6 +59,7 @@ import {
 } from './lib/geo'
 import { DEFAULT_NOMINATIM_API, searchPlaces } from './lib/geocoding'
 import type { PlaceResult } from './lib/geocoding'
+import { summarizeRoughness } from './lib/roughness'
 import { buildGPX, fromGpxFilename, parseGPX, toGpxFilename } from './lib/gpx'
 import {
   boundingBoxSpanKm,
@@ -712,6 +716,8 @@ function App() {
   /* -- Editing ------------------------------------------------------ */
 
   const [showTools, setShowTools] = useState(false)
+  const [joinSource, setJoinSource] = useState('')
+  const [joining, setJoining] = useState(false)
   /** Surface, access and fuel-range checks for the loaded track. */
   const [showRideCheck, setShowRideCheck] = useState(false)
   const [rideTab, setRideTab] = useState<'surface' | 'access' | 'fuel'>('access')
@@ -1174,6 +1180,10 @@ function App() {
     () => (trackSpans && trackSpans.length > 0 ? accessReport(trackSpans, cumKm) : null),
     [cumKm, trackSpans],
   )
+  const trackRoughness = useMemo(
+    () => (trackSpans && trackSpans.length > 0 ? summarizeRoughness(trackSpans, cumKm) : null),
+    [cumKm, trackSpans],
+  )
   /** The loaded track can be painted by surface once it has been matched. */
   const trackColorMode: ColorMode = colorMode === 'surface' && trackSurfaceSegments ? 'surface' : viewColorMode
 
@@ -1507,6 +1517,62 @@ function App() {
       notify(label, 'success')
     },
     [tracks, selectedTrackIndex, notify],
+  )
+
+  /**
+   * Append another track to the current one: `open:<index>` is a track from
+   * the same file, which is absorbed; `file:<name>` is read from the library
+   * and its own file stays as it is.
+   */
+  const tracksRef = useRef(tracks)
+  tracksRef.current = tracks
+  const joinWith = useCallback(
+    async (source: string) => {
+      const base = tracks[selectedTrackIndex]
+      if (!base || joining) return
+      setJoining(true)
+      try {
+        let parts: Track[]
+        let rest = tracks
+        if (source.startsWith('open:')) {
+          const other = tracks[Number(source.slice(5))]
+          if (!other || other === base) return
+          parts = [other]
+          rest = tracks.filter(t => t !== other)
+        } else {
+          const filename = source.slice(5)
+          const response = await fetch(`${API_BASE}/gpx/${encodeURIComponent(filename)}`)
+          if (!response.ok) throw new Error(`Server returned ${response.status}`)
+          parts = parseGPX(await response.text())
+          if (parts.length === 0) throw new Error('no tracks or routes in that file')
+        }
+        // An edit or another file opened meanwhile must not be overwritten.
+        if (tracksRef.current !== tracks) return
+        let joined = base
+        let gapKm = 0
+        let timesDropped = false
+        for (const part of parts) {
+          const result = joinTracks(joined, part)
+          joined = result.track
+          gapKm += result.gapKm
+          timesDropped ||= result.timesDropped
+        }
+        const next = rest.map(t => (t === base ? joined : t))
+        setEditHistory(hist => [...hist, tracks])
+        setTracks(next)
+        setSelectedTrackIndex(next.indexOf(joined))
+        setDirty(true)
+        setSelection(null)
+        setSelectionAnchor(null)
+        setJoinSource('')
+        notify(describeJoin({ gapKm, timesDropped }), 'success')
+      } catch (err) {
+        notify(`Could not join tracks: ${(err as Error).message}`, 'error')
+      } finally {
+        setJoining(false)
+      }
+    },
+    [tracks, selectedTrackIndex, joining, notify],
   )
 
   /** Drop the loaded track and everything derived from it, back to a blank slate. */
@@ -2112,6 +2178,13 @@ function App() {
     () =>
       routeRoads && routeRoads.length === creationCumKm.length - 1
         ? accessReport(locateSegmentRoads(routeRoads), creationCumKm)
+        : null,
+    [routeRoads, creationCumKm],
+  )
+  const routeRoughness = useMemo(
+    () =>
+      routeRoads && routeRoads.length === creationCumKm.length - 1
+        ? summarizeRoughness(locateSegmentRoads(routeRoads), creationCumKm)
         : null,
     [routeRoads, creationCumKm],
   )
@@ -2901,11 +2974,14 @@ function App() {
               </h3>
 
               {surfaceReady && surfaceSummary ? (
-                <SurfaceBreakdown
-                  summary={surfaceSummary}
-                  colorBySurface={colorMode === 'surface'}
-                  onToggleColor={() => setColorMode(colorMode === 'surface' ? 'slope' : 'surface')}
-                />
+                <>
+                  <SurfaceBreakdown
+                    summary={surfaceSummary}
+                    colorBySurface={colorMode === 'surface'}
+                    onToggleColor={() => setColorMode(colorMode === 'surface' ? 'slope' : 'surface')}
+                  />
+                  {routeRoughness && <RoughnessBreakdown summary={routeRoughness} />}
+                </>
               ) : (
                 <p className="sidebar-empty">Add waypoints to see what the route is made of</p>
               )}
@@ -3617,6 +3693,43 @@ function App() {
                 </div>
 
                 <div className="edit-cluster">
+                  <span className="edit-cluster-label">Join</span>
+                  <div className="edit-cluster-body">
+                    <select
+                      className="track-select"
+                      value={joinSource}
+                      onChange={e => setJoinSource(e.target.value)}
+                      aria-label="Track to add at the end"
+                      title="Track to add after the end of this one"
+                    >
+                      <option value="">Add to the end…</option>
+                      {tracks.length > 1 && (
+                        <optgroup label="In this file">
+                          {tracks.map((track, index) => track !== currentTrack && (
+                            <option key={index} value={`open:${index}`}>{track.name}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {savedFiles.some(f => f.filename !== currentTrack.filename) && (
+                        <optgroup label="Library">
+                          {savedFiles.filter(f => f.filename !== currentTrack.filename).map(f => (
+                            <option key={f.filename} value={`file:${f.filename}`}>{fromGpxFilename(f.filename)}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <button
+                      className="btn btn-ghost btn-xs"
+                      disabled={!joinSource || joining}
+                      onClick={() => void joinWith(joinSource)}
+                      title="Append the chosen track to the end of this one"
+                    >
+                      Join
+                    </button>
+                  </div>
+                </div>
+
+                <div className="edit-cluster">
                   <span className="edit-cluster-label">Point budget</span>
                   <div className="edit-cluster-body">
                     <button
@@ -3778,13 +3891,16 @@ function App() {
                 onClose={() => setShowRideCheck(false)}
               >
                 {rideTab === 'surface' && (trackAnnotation?.status === 'ready' ? (
-                  <SurfaceBreakdown
-                    summary={trackAnnotation.result.summary}
-                    unmatchedKm={trackAccess?.km.unknown}
-                    colorBySurface={trackColorMode === 'surface'}
-                    onToggleColor={() => setColorMode(trackColorMode === 'surface' ? 'slope' : 'surface')}
-                    matched
-                  />
+                  <>
+                    <SurfaceBreakdown
+                      summary={trackAnnotation.result.summary}
+                      unmatchedKm={trackAccess?.km.unknown}
+                      colorBySurface={trackColorMode === 'surface'}
+                      onToggleColor={() => setColorMode(trackColorMode === 'surface' ? 'slope' : 'surface')}
+                      matched
+                    />
+                    {trackRoughness && <RoughnessBreakdown summary={trackRoughness} />}
+                  </>
                 ) : <AnnotationStatus state={trackAnnotation} />)}
                 {rideTab === 'access' && (trackAccess ? (
                   <AccessWarnings report={trackAccess} onFocus={focusStretch(currentTrack.coordinates)} />

@@ -82,7 +82,7 @@ export async function annotateTrack(
         endFraction: end.fraction,
         matched,
         surface: matched ? classifySurface(item.surface) : 'unknown',
-        road: matched ? decodeRoadTags(item.road) : null,
+        road: matched ? decodeRoadTags(item.road, item.tracktype) : null,
       }
     })
     : []

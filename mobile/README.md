@@ -32,8 +32,17 @@ continues to use its existing entry point.
   Road/Dirt/Trail/Enduro profiles and save/share actions; only the point list
   scrolls. Drag numbered map controls to adjust the route. An info button opens
   distance, elevation and moving-time details over the map.
+- **Ride mode** (the arrow on the map) follows the planned route or opened
+  track: distance and climb left, speed, next fuel and water, and an off-route
+  alert by banner, vibration and tone. The map stays centred on you until you
+  drag it, and the screen stays on. Without a route it shows position and speed.
+- **Record this ride** keeps going with the screen off, in another app or after
+  leaving ride mode; the arrow turns red. **Stop and save** adds it to the
+  library, create-only like any other import. A ride interrupted by Android or a
+  flat battery is offered as **Unsaved ride** at the next launch, to save,
+  continue or discard.
 - **Library:** import GPX, reopen saved tracks, edit with undo, reverse, crop,
-  simplify, split, day-stage, refresh elevation and add waypoints. Multi-track
+  simplify, split, join, day-stage, refresh elevation and add waypoints. Multi-track
   inputs are presented as separate selectable tracks rather than silently merged.
   Each saved track has a trash button to delete its GPX file after confirmation.
   **Route details** also looks up imported GPX surfaces through Broom's
@@ -272,6 +281,22 @@ provider traffic. Downloaded pack entries and
 terrain tiles are pinned, including across restarts. Broom retains its
 own independent managed cache. Android preparation uses one builder job and one
 concurrent route query.
+
+Recording is native and independent of both the WebView and the Go host.
+`RideService` is a `location` foreground service, separate from Wails' data-sync
+one. `RideLocation` owns the single GPS subscription shared with ride mode, and
+`RideJournal` appends every accepted fix to `overland/ride/active.jsonl` under
+the private files directory. The page controls it through `OverlandRide` and
+polls its state. `GET /mobile/ride?from=` reads the journal in bounded pieces at
+line boundaries. `DELETE /mobile/ride?size=` clears it only if the page has seen
+every byte, so late points are never lost. Saving goes through the normal
+create-only `/upload`.
+
+Background location permission is not requested. Recording therefore has to
+start while Overland is open, and Android 14+ may refuse to restart it after
+killing the app; the journal survives either way. The service depends on real
+device behaviour that unit and browser tests cannot show: check it on a phone
+with the screen off after changing it.
 
 A Go watcher follows backend download jobs and manages Wails' data-sync
 foreground service independently of WebView timers. Android can still terminate

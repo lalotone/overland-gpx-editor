@@ -76,14 +76,75 @@ export function splitIntoStages(track: Track, stageKm: number): Track[] {
   return stages
 }
 
-export function joinTracks(a: Track, b: Track): Track {
+export interface JoinResult {
+  track: Track
+  /** Straight line between the end of one track and the start of the next. */
+  gapKm: number
+  /** Timestamps were removed because the two tracks do not form one timeline. */
+  timesDropped: boolean
+}
+
+/** Below this the two tracks share their junction point, as after a split. */
+const SAME_POINT_M = 1
+
+/**
+ * Append `b` to `a`, keeping the identity (name and filename) of `a`.
+ *
+ * The gap between them becomes a straight segment that counts as distance, so
+ * it is reported for the caller to show. Timestamps survive only when both
+ * tracks are timed and `b` starts after `a` ends: half a timeline, or one that
+ * runs backwards, gives moving times and speeds that mean nothing.
+ */
+export function joinTracks(a: Track, b: Track): JoinResult {
+  const end = a.coordinates[a.coordinates.length - 1]
+  const start = b.coordinates[0]
+  const gapM = end && start ? haversineDistance(end, start) : 0
+  const tail = end && start && gapM < SAME_POINT_M ? b.coordinates.slice(1) : b.coordinates
+  let coordinates = [...a.coordinates, ...tail]
+
+  const timed = [a, b].map(track => track.coordinates.some(c => c.time))
+  const endTime = lastTime(a.coordinates)
+  const startTime = firstTime(b.coordinates)
+  const ordered = timed[0] && timed[1] && endTime !== null && startTime !== null && startTime >= endTime
+  const timesDropped = (timed[0] || timed[1]) && !ordered
+  if (timesDropped) coordinates = coordinates.map(c => ({ ...c, time: undefined }))
+
+  // Tracks from one file all carry that file's waypoints.
+  const seen = new Set<string>()
+  const waypoints = [...a.waypoints, ...b.waypoints].filter(w => {
+    const key = JSON.stringify([w.lat, w.lon, w.name, w.sym, w.desc])
+    return !seen.has(key) && Boolean(seen.add(key))
+  })
   return {
-    ...a,
-    name: `${a.name} + ${b.name}`,
-    coordinates: [...a.coordinates, ...b.coordinates],
-    elevations: [...a.elevations, ...b.elevations],
-    waypoints: [...a.waypoints, ...b.waypoints],
+    track: { ...rebuild(a, coordinates), waypoints, time: timesDropped ? undefined : a.time },
+    gapKm: gapM < SAME_POINT_M ? 0 : gapM / 1000,
+    timesDropped,
   }
+}
+
+/** What a join did, in words: the gap is real distance nobody rode or planned. */
+export function describeJoin({ gapKm, timesDropped }: Pick<JoinResult, 'gapKm' | 'timesDropped'>): string {
+  const gap = gapKm < 0.05 ? '' : gapKm < 1
+    ? ` A ${Math.round(gapKm * 1000)} m gap is now a straight line.`
+    : ` A ${gapKm.toFixed(1)} km gap is now a straight line.`
+  return `Tracks joined.${gap}${timesDropped ? ' Times were removed: the tracks are not one continuous recording.' : ''}`
+}
+
+function firstTime(coords: Coordinate[]): number | null {
+  for (const c of coords) {
+    const t = c.time ? Date.parse(c.time) : NaN
+    if (Number.isFinite(t)) return t
+  }
+  return null
+}
+
+function lastTime(coords: Coordinate[]): number | null {
+  for (let i = coords.length - 1; i >= 0; i--) {
+    const time = coords[i].time
+    const t = time ? Date.parse(time) : NaN
+    if (Number.isFinite(t)) return t
+  }
+  return null
 }
 
 /* -- Simplification --------------------------------------------------- */

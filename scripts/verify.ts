@@ -25,10 +25,14 @@ const {
   slopePercent,
   longestGapKm,
 } = await import('../src/lib/geo')
-const { simplifyToMaxPoints, trimTrack, reverseTrack, splitIntoStages, withElevations } = await import('../src/lib/edit')
+const { describeJoin, joinTracks, simplifyToMaxPoints, splitTrack, trimTrack, reverseTrack, splitIntoStages, withElevations } = await import('../src/lib/edit')
 const { classifySurface, summarizeSurface } = await import('../src/lib/surface')
 const { annotateTrack, annotateTrackSurface, segmentSurfaces } = await import('../src/lib/trackSurface')
 const { accessReport, classifyAccess, locateSegmentRoads } = await import('../src/lib/access')
+const { summarizeRoughness } = await import('../src/lib/roughness')
+const {
+  advanceFollow, followRoute, initialFollow, matchRoute, nextStop, rideSegments, rideTotals, routeAhead,
+} = await import('../src/lib/ride')
 const { fuelStopsAlong, normalizeFuelRange, planFuelRange } = await import('../src/lib/fuelRange')
 const { AroundAreaCache, aroundSearchArea, classifyAround, aroundFacts, routeOffsets, searchAround } = await import('../src/lib/around')
 const { boundingBoxSpanKm, boundsAround, MAX_SEARCH_SPAN_KM } = await import('../src/lib/poi')
@@ -1972,6 +1976,161 @@ console.log(`\nSurface checks\n${'='.repeat(78)}`)
     refreshed.coordinates[0].elevationInterpolated === false &&
       refreshed.coordinates[1].elevationInterpolated === true &&
       refreshed.coordinates[2].elevationInterpolated === undefined)
+}
+
+/* -- Joining tracks ---------------------------------------------------- */
+
+{
+  console.log('\nJoining tracks')
+  const stamp = (hour: number, i: number) => `2026-05-01T${String(hour).padStart(2, '0')}:00:${String(i).padStart(2, '0')}Z`
+  const line = (name: string, lat: number, hour: number | null, elevation?: number): Track => {
+    const coordinates = Array.from({ length: 10 }, (_, i) => ({
+      lat: lat + i / 1000, lon: 1, elevation, time: hour === null ? undefined : stamp(hour, i),
+    }))
+    return {
+      name, filename: `${name}.gpx`, coordinates, elevations: coordinates.map(c => c.elevation ?? null),
+      waypoints: [{ lat, lon: 1, name: 'Start' }], time: coordinates[0].time,
+    }
+  }
+  const whole = line('whole', 42, 8, 500)
+  const [head, tail] = splitTrack(whole, 4)
+  const rejoined = joinTracks(head, { ...tail, waypoints: head.waypoints })
+  check('splitting then joining restores the track exactly',
+    JSON.stringify(rejoined.track.coordinates) === JSON.stringify(whole.coordinates) && rejoined.gapKm === 0 && !rejoined.timesDropped)
+  check('waypoints shared by both parts are kept once', rejoined.track.waypoints.length === 1)
+
+  const a = line('a', 42, 8, 500)
+  const b = line('b', 42.02, 10)
+  const joined = joinTracks(a, b)
+  const expected = calculateDistance(a.coordinates) + calculateDistance(b.coordinates) + joined.gapKm
+  check('a gap is measured and is part of the distance',
+    joined.gapKm > 1.2 && joined.gapKm < 1.25 && Math.abs(calculateDistance(joined.track.coordinates) - expected) < 1e-9)
+  check('a join keeps the first file and stays in step with its elevations',
+    joined.track.filename === 'a.gpx' && joined.track.elevations.length === 20 && joined.track.elevations[10] === null)
+  check('consecutive recordings keep their times', !joined.timesDropped && joined.track.coordinates[19].time === stamp(10, 9))
+  for (const [label, first, second] of [
+    ['backwards', b, a], ['half-timed', a, line('c', 42.02, null)], ['half-timed, untimed first', line('c', 42.02, null), a],
+  ] as const) {
+    const result = joinTracks(first, second)
+    check(`${label} times are removed, not turned into nonsense speeds`,
+      result.timesDropped && calculateTimeStats(result.track.coordinates) === null && result.track.time === undefined)
+  }
+  check('the join message names the gap', describeJoin(joined).includes('1.2 km') && !describeJoin(rejoined).includes('gap'))
+}
+
+/* -- Roughness --------------------------------------------------------- */
+
+{
+  console.log('\nRoughness')
+  const summary = summarizeRoughness(locateSegmentRoads([
+    { highway: 'track', smoothness: 'very_horrible', tracktype: 'grade4' },
+    { highway: 'track', tracktype: 'grade2' },
+    { highway: 'residential', smoothness: 'good' },
+    { highway: 'track', smoothness: 'invented' },
+    null,
+  ]), [0, 1, 3, 6, 10, 15])
+  const km = (id: string) => summary.smoothness.find(s => s.id === id)?.km ?? 0
+  check('smoothness is distance-weighted', km('horrible') === 1 && km('smooth') === 3 && summary.totalKm === 15)
+  check('a track grade never becomes a smoothness, nor an unknown value a guess',
+    km('unknown') === 11 && summary.smoothnessKm === 4)
+  check('track grades are totalled on their own', summary.gradedKm === 3 && summary.grades.map(g => g.id).join() === 'grade2,grade4')
+  const partial = summarizeRoughness([
+    { startIndex: 0, startFraction: 0.5, endIndex: 1, endFraction: 0.25, road: { smoothness: 'bad' } },
+  ], [0, 2, 6])
+  check('roughness spans use partial segments', partial.totalKm === 2)
+}
+
+/* -- Ride mode --------------------------------------------------------- */
+
+{
+  console.log('\nFollowing a route')
+  const KM = 1 / 111.195
+  const fix = (lat: number, lon: number, time: number, extra = {}) => ({ lat, lon, time, accuracyM: 5, ...extra })
+  const north = Array.from({ length: 101 }, (_, i) => ({ lat: 42 + (i / 10) * KM, lon: 1, elevation: 500 + i * 2 }))
+  const straight = followRoute(north)!
+  const lonM = (m: number) => m / (111195 * Math.cos((42 * Math.PI) / 180))
+
+  let state = initialFollow()
+  let worst = 0
+  for (let i = 0; i <= 500; i++) {
+    // 20 m steps with ±8 m of sideways noise.
+    state = advanceFollow(state, straight, fix(42 + i * 0.02 * KM, 1 + lonM(i % 2 ? 8 : -8), i * 1000 + 1))
+    worst = Math.max(worst, Math.abs(state.km - i * 0.02))
+  }
+  check('progress tracks the position within metres', worst < 0.005, `worst ${(worst * 1000).toFixed(1)} m`)
+  check('noise alone never leaves the route', state.joined && !state.offRoute)
+
+  const ahead = routeAhead(straight, 4)
+  check('remaining distance and climb are measured from here',
+    Math.abs(ahead.remainingKm - 6) < 0.01 && Math.abs(ahead.climbM! - 120) < 3 && !ahead.climbPartial, `${ahead.climbM}`)
+  check('missing elevation gives no climb figure, not zero',
+    routeAhead(followRoute(north.map(({ lat, lon }) => ({ lat, lon })))!, 4).climbM === null)
+  check('partly missing elevation is marked as partial',
+    routeAhead(followRoute(north.map((p, i) => i > 80 ? { lat: p.lat, lon: p.lon } : p))!, 4).climbPartial)
+
+  let turn = advanceFollow(initialFollow(), straight, fix(42 + 3 * KM, 1, 1))
+  const seen: boolean[] = []
+  for (let i = 1; i <= 5; i++) {
+    turn = advanceFollow(turn, straight, fix(42 + 3 * KM, 1 + lonM(i * 60), 1 + i * 1000))
+    seen.push(turn.offRoute)
+  }
+  check('a wrong turn is reported after three fixes, not one', seen.join() === 'false,false,true,true,true', seen.join())
+  check('progress holds where the route was left', Math.abs(turn.km - 3) < 0.01 && Math.abs(turn.offsetM! - 300) < 3)
+  turn = advanceFollow(turn, straight, fix(42 + 5 * KM, 1 + lonM(10), 99_000))
+  check('rejoining further on picks up there at once', !turn.offRoute && Math.abs(turn.km - 5) < 0.01)
+  const spike = advanceFollow(advanceFollow(turn, straight, fix(42 + 5 * KM, 1 + lonM(400), 100_000)), straight, fix(42 + 5.02 * KM, 1, 101_000))
+  check('one bad fix raises nothing', !spike.offRoute && spike.strikes === 0)
+  check('a vague fix is ignored', advanceFollow(turn, straight, fix(43, 1, 200_000, { accuracyM: 400 })) === turn)
+
+  let approach = initialFollow()
+  for (let i = 0; i < 6; i++) approach = advanceFollow(approach, straight, fix(41.9 + i * 0.001, 1, 1 + i * 1000))
+  check('riding to the start is not off route', !approach.joined && !approach.offRoute && approach.offsetM! > 10_000)
+
+  // 5 km out and back along the same road.
+  const out = north.slice(0, 51)
+  const back = followRoute([...out, ...out.slice(0, -1).reverse()])!
+  let there = initialFollow()
+  let outWorst = 0
+  for (let i = 0; i <= 500; i++) {
+    const km = i * 0.02
+    const heading = km < 5 ? 0 : 180
+    there = advanceFollow(there, back, fix(42 + (km <= 5 ? km : 10 - km) * KM, 1 + lonM(i % 3), i * 1000 + 1, { speedKmh: 40, bearing: heading }))
+    outWorst = Math.max(outWorst, Math.abs(there.km - km))
+  }
+  check('an out and back keeps its direction through the turn', outWorst < 0.06, `worst ${(outWorst * 1000).toFixed(0)} m`)
+  let silent = initialFollow()
+  for (let i = 0; i <= 500; i++) {
+    const km = i * 0.02
+    silent = advanceFollow(silent, back, fix(42 + (km <= 5 ? km : 10 - km) * KM, 1, i * 1000 + 1))
+  }
+  check('the same holds when the phone reports no bearing', Math.abs(silent.km - 10) < 0.06, `${silent.km}`)
+
+  const ring = Array.from({ length: 201 }, (_, i) => ({
+    lat: 42 + 2 * KM * Math.sin((i / 100) * Math.PI), lon: 1 + (2 * KM / Math.cos(42 * Math.PI / 180)) * (1 - Math.cos((i / 100) * Math.PI)),
+  }))
+  const loop = followRoute(ring)!
+  check('a loop starts at its start, not its end', matchRoute(loop, fix(42, 1, 1), null).km < 0.05)
+  check('a loop finishes at its end', matchRoute(loop, fix(42, 1, 1), loop.totalKm - 0.1).km > loop.totalKm - 0.05)
+
+  const stops = [{ km: 2 }, { km: 7 }]
+  check('the next stop is the next one ahead',
+    nextStop(stops, 1)?.km === 2 && nextStop(stops, 2.5)?.km === 7 && nextStop(stops, 8) === null)
+
+  console.log('\nRecorded rides')
+  const point = (t: number, lat: number, ele?: number) => ({ t, lat, lon: 1, acc: 4, ...(ele === undefined ? {} : { ele }) })
+  const segments = rideSegments([
+    { seg: 1 }, point(1_000_000, 42, 500), point(1_060_000, 42 + KM), point(1_120_000, 42 + 2 * KM),
+    { seg: 2 }, point(5_000_000, 43),
+    { seg: 3 }, point(9_000_000, 44), point(9_060_000, 44 + KM),
+  ])
+  const totals = rideTotals(segments)
+  check('unrecorded ground between segments is never counted',
+    segments.length === 2 && Math.abs(totals.km - 3) < 0.001 && totals.movingSeconds === 180, JSON.stringify(totals))
+  check('a recorded point without a sea-level height has no elevation',
+    segments[0][0].elevation === 500 && !('elevation' in segments[0][1]))
+  const [parsed] = parseGPX(buildGPX({ name: 'Ride', coordinates: segments[0], waypoints: [] }))
+  check('a recording survives GPX with its times',
+    parsed.coordinates.length === 3 && Date.parse(parsed.coordinates[2].time!) === 1_120_000 && parsed.elevations[1] === null)
 }
 
 console.log(`\n${'='.repeat(78)}`)

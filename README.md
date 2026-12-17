@@ -9,7 +9,7 @@ shipped as one self-contained binary.
 
 [![Go](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![Go dependencies](https://img.shields.io/badge/Go%20dependencies-4-brightgreen)](go.mod)
+[![Go dependencies](https://img.shields.io/badge/Go%20dependencies-12-brightgreen)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 </div>

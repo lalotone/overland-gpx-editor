@@ -47,7 +47,8 @@ type userOptions struct {
 // -JPBScF4" must treat the ID as an argument rather than fail as an unknown
 // flag. A single-dash token is a flag only if this command defines it; an
 // unknown "--name" is still reported, since that is how a typo looks. "--"
-// ends the flags as usual: everything after it is positional.
+// ends the flags as usual: everything after it is positional. "-h" and
+// "--help" return flag.ErrHelp, as the flag package does.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional, flags []string
 	for i := 0; i < len(args); i++ {
@@ -55,6 +56,9 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 		if arg == "--" {
 			positional = append(positional, args[i+1:]...)
 			break
+		}
+		if arg == "-h" || arg == "--help" {
+			return nil, flag.ErrHelp
 		}
 		name, hasValue := flagName(arg)
 		defined := name != "" && fs.Lookup(name) != nil
@@ -123,6 +127,10 @@ func Command(args []string, stdin io.Reader, out io.Writer, opts CommandOptions)
 	fs.BoolVar(&o.enable, "enable", false, "")
 	fs.BoolVar(&o.yes, "yes", false, "")
 	pos, err := parseInterspersed(fs, args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		_, _ = fmt.Fprint(out, usage)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("%w\n\n%s", err, usage)
 	}

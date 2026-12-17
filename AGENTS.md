@@ -74,8 +74,9 @@ Two rules it is worth repeating here:
 
 - Keep `src/lib/` free of React and DOM globals apart from `gpx.ts`, which
   needs `DOMParser` (the verify harness supplies one via jsdom).
-- The backend is standard library plus Chi routing and middleware. Keep other
-  dependencies out unless there is a real reason; the binary should remain
+- Keep the backend's dependencies few: Chi for routing, Broom for the routing
+  engine, the MCP SDK, and WebAuthn plus SQLite for `--auth`. `go.mod` is the
+  full list. Add others only for a real reason; the binary should remain
   operationally self-contained.
 
 ## Conventions

@@ -47,7 +47,8 @@ test: node_modules
 check: test lint
 lint: node_modules
 	go vet $(PKGS)
-	gofmt -l . | grep -v node_modules || true
+	@files=$$(gofmt -l . | grep -vE '(^|/)node_modules/|^mobile/build/'); \
+	if [ -n "$$files" ]; then echo "gofmt needed:"; echo "$$files"; exit 1; fi
 	npx tsc --noEmit
 	npm run lint
 

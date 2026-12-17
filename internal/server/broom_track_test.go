@@ -41,8 +41,8 @@ func TestTrackSpansMergeIdenticalTagsAndKeepUncertainUntagged(t *testing.T) {
 	reversed := forestry
 	reversed.Reversed = true
 	annotation := &broom.TrackAnnotation{Spans: []broom.TrackSpan{
-		{Start: at(0, 0), End: at(0, 0.5), Distance: 50, Status: broom.TrackMatched, Match: &broom.TrackMatch{Surface: "gravel", Road: forestry}},
-		{Start: at(0, 0.5), End: at(1, 0), Distance: 50, Status: broom.TrackMatched, Match: &broom.TrackMatch{Surface: "gravel", Road: reversed}},
+		{Start: at(0, 0), End: at(0, 0.5), Distance: 50, Status: broom.TrackMatched, Match: &broom.TrackMatch{Surface: "gravel", Tracktype: "grade2", Road: forestry}},
+		{Start: at(0, 0.5), End: at(1, 0), Distance: 50, Status: broom.TrackMatched, Match: &broom.TrackMatch{Surface: "gravel", Tracktype: "grade2", Road: reversed}},
 		{Start: at(1, 0), End: at(2, 0), Distance: 80, Status: broom.TrackAmbiguous, Candidates: []broom.TrackMatch{{Surface: "asphalt", Road: forestry}}},
 		{Start: at(2, 0), End: at(3, 0), Distance: 70, Status: broom.TrackUnmatched},
 		{Start: at(3, 0), End: at(4, 0), Distance: 60, Status: broom.TrackMatched, Match: &broom.TrackMatch{Surface: "asphalt", Road: broom.RoadAttributes{Highway: "tertiary"}}},
@@ -51,7 +51,7 @@ func TestTrackSpansMergeIdenticalTagsAndKeepUncertainUntagged(t *testing.T) {
 	require.Len(t, spans, 3)
 	assert.Equal(t, broomTrackSpan{
 		Start: broomTrackPosition{0, 0}, End: broomTrackPosition{1, 0}, DistanceMeters: 100,
-		Matched: true, Surface: "gravel", Road: &forestry,
+		Matched: true, Surface: "gravel", Tracktype: "grade2", Road: &forestry,
 	}, spans[0])
 	// Candidates on an ambiguous span are not evidence for its tags.
 	assert.Equal(t, broomTrackSpan{Start: broomTrackPosition{1, 0}, End: broomTrackPosition{3, 0}, DistanceMeters: 150}, spans[1])

@@ -29,6 +29,9 @@ export interface RoadTags {
   vehicle?: string
   motor_vehicle?: string
   motorcycle?: string
+  /** Read by `roughness.ts`; neither says anything about access. */
+  smoothness?: string
+  tracktype?: string
 }
 
 export type AccessClass =
@@ -153,7 +156,8 @@ export interface AccessReport {
   warnKm: number
 }
 
-function kmAt(cumKm: number[], index: number, fraction: number): number {
+/** Distance at a point index plus a fraction of the way to the next point. */
+export function kmAt(cumKm: number[], index: number, fraction: number): number {
   const last = cumKm.length - 1
   if (index >= last) return cumKm[last] ?? 0
   const base = cumKm[Math.max(0, index)] ?? 0
@@ -193,16 +197,20 @@ export function accessReport(spans: LocatedRoad[], cumKm: number[]): AccessRepor
   return { stretches, km, totalKm, warnKm }
 }
 
-const ROAD_TAG_KEYS = ['highway', 'access', 'vehicle', 'motor_vehicle', 'motorcycle'] as const
+const ROAD_TAG_KEYS = ['highway', 'access', 'vehicle', 'motor_vehicle', 'motorcycle', 'smoothness', 'tracktype'] as const
 
-/** Keeps only the string tags this module reads; anything else is dropped. */
-export function decodeRoadTags(raw: unknown): RoadTags | null {
+/**
+ * Keeps only the string tags the app reads; anything else is dropped. Broom
+ * reports `tracktype` beside the road attributes rather than in them.
+ */
+export function decodeRoadTags(raw: unknown, tracktype?: unknown): RoadTags | null {
   if (raw === null || typeof raw !== 'object') return null
   const source = raw as Record<string, unknown>
   const road: RoadTags = {}
   for (const key of ROAD_TAG_KEYS) {
     if (typeof source[key] === 'string' && source[key]) road[key] = source[key] as string
   }
+  if (typeof tracktype === 'string' && tracktype) road.tracktype = tracktype
   return road
 }
 

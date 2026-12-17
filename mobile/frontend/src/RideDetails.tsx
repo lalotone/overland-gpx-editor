@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AccessWarnings, FuelRangeView, SurfaceBreakdown } from '../../../src/components/RideCheck'
+import { AccessWarnings, FuelRangeView, RoughnessBreakdown, SurfaceBreakdown } from '../../../src/components/RideCheck'
 import { MapIcon } from '../../../src/components/mapIcons'
 import type { MapIconId } from '../../../src/components/mapIcons'
 import { accessReport, locateSegmentRoads } from '../../../src/lib/access'
@@ -12,6 +12,7 @@ import type { RuntimeConfig, RoutingDataStatus } from '../../../src/lib/offline'
 import { boundsAround, fetchPoisForArea } from '../../../src/lib/poi'
 import type { Poi } from '../../../src/lib/poi'
 import type { RouteResult } from '../../../src/lib/routing'
+import { summarizeRoughness } from '../../../src/lib/roughness'
 import { summarizeSurface } from '../../../src/lib/surface'
 import { annotateTrack } from '../../../src/lib/trackSurface'
 import type { TrackAnnotationResult } from '../../../src/lib/trackSurface'
@@ -98,6 +99,12 @@ export default function RideDetails({
     return spans && spans.length > 0 ? accessReport(spans, cumKm) : null
   }, [route, cumKm, current?.result])
 
+  const roughness = useMemo(() => {
+    if (route) return route.roads.length === cumKm.length - 1 ? summarizeRoughness(locateSegmentRoads(route.roads), cumKm) : null
+    const spans = current?.result?.spans
+    return spans && spans.length > 0 ? summarizeRoughness(spans, cumKm) : null
+  }, [route, cumKm, current?.result])
+
   /* -- Fuel range ------------------------------------------------------ */
   const [fuel, setFuel] = useState<{ coordinates: Coordinate[]; stations: Poi[] } | null>(null)
   const [fuelLoading, setFuelLoading] = useState(false)
@@ -149,6 +156,7 @@ export default function RideDetails({
             <p role="status">Looking up track surfaces…</p>
           </div>
         )}
+        {roughness && <RoughnessBreakdown summary={roughness} />}
       </Section>
 
       <Section icon="access" title="Access">

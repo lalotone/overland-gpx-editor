@@ -698,3 +698,17 @@ html.dark .segmented button.active { background: #353a41; color: #fff; box-shado
   letter-spacing: 0.05em;
 }
 
+
+/* -- Roughness, below the surface breakdown --------------------------- */
+
+.insight-subtitle {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.insight.roughness {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}

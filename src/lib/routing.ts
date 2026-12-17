@@ -60,6 +60,7 @@ interface BroomSegmentPayload {
   geometryStart?: unknown
   geometryEnd?: unknown
   surface?: unknown
+  tracktype?: unknown
   road?: unknown
   beeline?: unknown
 }
@@ -106,7 +107,7 @@ function decodeBroomRoute(data: BroomRoutePayload): RouteResult {
       throw new RoutingError('Local route annotations do not align with geometry')
     }
     const surface = raw.beeline === true ? 'unknown' : classifySurface(raw.surface)
-    const road = raw.beeline === true ? null : decodeRoadTags(raw.road)
+    const road = raw.beeline === true ? null : decodeRoadTags(raw.road, raw.tracktype)
     for (let i = start; i < end; i++) {
       surfaceSegments[i] = surface
       roads[i] = road

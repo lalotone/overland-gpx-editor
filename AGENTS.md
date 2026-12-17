@@ -101,6 +101,10 @@ Two rules it is worth repeating here:
 - **The frontend must keep working with no backend.** Library, upload and
   elevation calls are all best-effort; a dropped GPX file still parses and
   displays. Do not turn a backend failure into a dead screen.
+- **Recorded altitude must be above mean sea level.** Android's
+  `getAltitude()` is ellipsoidal, about 50 m off in Spain; store the converted
+  height or none. Never join recorded segments across an interruption, and never
+  delete `ride/active.jsonl` before its points are saved.
 - **Session map overlays are not GPX edits.** Keep agent-only map tracks and
   markers out of planner/editor documents, dirty state, undo history, saves,
   and downloads.

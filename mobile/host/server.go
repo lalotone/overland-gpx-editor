@@ -190,6 +190,8 @@ func (h *Host) mobile(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"native": h.native.Open != nil, "incomingGPX": h.native.Open != nil})
 	case r.URL.Path == "/mobile/incoming" || strings.HasPrefix(r.URL.Path, "/mobile/incoming/"):
 		h.incomingGPX(w, r)
+	case r.URL.Path == "/mobile/ride":
+		h.ride(w, r)
 	case r.URL.Path == "/mobile/draft":
 		h.draft(w, r)
 	case r.URL.Path == "/mobile/import" && r.Method == "POST" && h.native.Open != nil:

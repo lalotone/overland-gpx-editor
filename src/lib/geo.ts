@@ -2,6 +2,9 @@
 
 import type { Coordinate, ElevationStats, TimeStats } from './types'
 
+/** Anything with a position: a track point, a place, a live fix. */
+export type Position = Pick<Coordinate, 'lat' | 'lon'>
+
 const EARTH_RADIUS_M = 6371008.8
 const RAD = Math.PI / 180
 
@@ -15,7 +18,7 @@ export const ELEVATION_NOISE_FLOOR_M = 3
 /** Distance window used to smooth elevation before it is charted or summed. */
 export const ELEVATION_SMOOTHING_WINDOW_M = 60
 
-export function haversineDistance(a: Coordinate, b: Coordinate): number {
+export function haversineDistance(a: Position, b: Position): number {
   const dLat = (b.lat - a.lat) * RAD
   const dLon = (b.lon - a.lon) * RAD
   const h =

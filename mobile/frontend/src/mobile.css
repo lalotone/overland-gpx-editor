@@ -2144,3 +2144,109 @@ html.theme-dark .insight-switch-track {
 html.theme-dark .mobile-app::before {
   background: linear-gradient(to bottom, #101411d9, #10141100);
 }
+
+/* -- Ride mode ------------------------------------------------------- */
+/* Read at arm's length, on the move: big figures and few things to press. */
+
+.mobile-app.riding {
+  --nav: 0px;
+  --sheet: calc(var(--ride-height, 330px) + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+.mobile-app.ride-free { --ride-height: 230px; }
+.ride-panel {
+  gap: 8px;
+  padding: 14px 18px calc(14px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  overflow-y: auto;
+}
+.ride-top,
+.ride-status-line,
+.ride-stop,
+.ride-record,
+.ride-recording {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ride-status-line {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 13px;
+  border-radius: 13px;
+  font-size: 15px;
+  font-weight: 650;
+  background: var(--tone-neutral-bg);
+}
+.ride-status-line small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ride-status-line > span { min-width: 0; }
+.ride-status-line i {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--tone-neutral);
+}
+.ride-status-line.tone-ok { background: var(--tone-ok-bg); }
+.ride-status-line.tone-ok i { background: var(--tone-ok); }
+.ride-status-line.tone-warn { background: var(--tone-warn-bg); }
+.ride-status-line.tone-warn i { background: var(--tone-warn); }
+.ride-status-line.tone-danger,
+.ride-status-line.tone-danger small { background: #b23a2c; color: #fff; }
+.ride-status-line.tone-danger i { background: #fff; }
+.ride-stats { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
+.ride-stats strong {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.ride-stats span { font-size: 12px; }
+.ride-stop {
+  min-height: 34px;
+  font-size: 14px;
+}
+.ride-stop > svg { flex-shrink: 0; }
+.ride-stop > span { flex: 1; min-width: 0; }
+.ride-stop small { margin-left: 6px; color: var(--muted); }
+.ride-stop strong { font-variant-numeric: tabular-nums; }
+.ride-record { margin-top: auto; }
+.ride-record .primary { flex: 1; min-height: 54px; font-size: 15px; }
+.ride-recording {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 17px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.ride-recording small { flex-basis: 100%; font-weight: 400; color: var(--muted); }
+.ride-recording i,
+.record-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e0483a;
+}
+.map-actions button.recording {
+  background: #b23a2c;
+  border-color: #b23a2c;
+  color: #fff;
+}
+.riding .map-actions { top: calc(16px + var(--safe-top, env(safe-area-inset-top, 0px))); }
+.my-location.riding { filter: drop-shadow(0 2px 4px #0000004d); }
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .mobile-app.riding { --sheet: 0px; }
+  .riding .map-stage { left: calc(min(400px, 46vw) + var(--safe-left, env(safe-area-inset-left, 0px))); }
+  .ride-panel {
+    top: 0;
+    border-radius: 0;
+    padding-top: calc(12px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  }
+}

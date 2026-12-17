@@ -258,6 +258,51 @@ rounded for display.
 
 ---
 
+## Roughness
+
+Two OSM tags, totalled separately because they answer different questions.
+`smoothness` says which wheels can use a way; `tracktype` grades how firm a
+track is. Neither is converted into the other or inferred from surface or road
+class. Distance without a `smoothness` tag, or with a value outside OSM's list,
+counts as not tagged and stays in the denominator. Track grade shares are of
+graded distance only, since most roads never carry a grade. Both depend on when
+a mapper last looked, and weather changes them.
+
+---
+
+## Following a route
+
+- **Progress** is the closest point of the route to the position. Where the
+  route passes one place more than once, passes within 25 m of the closest (or
+  the fix's own accuracy, up to 50 m) are told apart by progress so far and
+  direction of travel, with going forward preferred.
+- **Climb left** is `calculateElevationStats` over the smoothed profile from
+  there to the end, so it agrees with the route's own ascent. With some
+  elevation missing it is marked partial; with none it shows a dash.
+- **Off route** means three consecutive fixes more than 50 m from the line,
+  plus the fix's accuracy up to 50 m. Progress holds where you left. Fixes
+  vaguer than 100 m are ignored, and reaching the start is not off route.
+- **Next fuel and water** are along-track distances to mapped places within
+  3 km and 1 km. The detour is shown but not added, and the fuel caveats above
+  apply.
+
+## Recorded rides
+
+- A fix is kept when its accuracy is 50 m or better and it is at least 5 m from
+  the last one kept. Closer fixes are mostly jitter, which would add distance
+  while parked.
+- **Elevation is recorded only as height above mean sea level**, which Android
+  14+ derives from its geoid model. Plain Android altitude is height above the
+  WGS-84 ellipsoid, about 50 m off across Spain, so older phones record none.
+  *Refresh elevation* reads it from the terrain model.
+- If recording is interrupted, the ground in between was not recorded: each
+  unbroken segment is saved as its own track and no line is drawn across.
+- Joining tracks does draw that line. Its length is shown and counts as
+  distance. Times are removed unless both tracks have them and the second
+  starts after the first ends.
+
+---
+
 ## Simplification
 
 Ramer-Douglas-Peucker, run iteratively (an explicit stack, not recursion, so a

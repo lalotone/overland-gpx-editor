@@ -41,6 +41,10 @@ import { MapIcon } from '../../../src/components/mapIcons'
 import { AroundAreaCache, aroundCategory, ON_ROUTE_M, routeOffsets, searchAround } from '../../../src/lib/around'
 import type { AroundCategory, AroundPoi } from '../../../src/lib/around'
 import { cumulativeDistanceKm } from '../../../src/lib/geo'
+import {
+  CURRENT_DRAFT, deleteDraft, describeRouteChange, draftNameTaken, draftSummary, listDrafts, newDraftId, samePlan, saveDraft,
+} from '../../../src/lib/drafts'
+import type { PlanDraft, StoredDraft } from '../../../src/lib/drafts'
 import { Marker, Polyline, Popup } from 'react-leaflet'
 import Leaflet from 'leaflet'
 
@@ -174,6 +178,11 @@ export default function App() {
   /** Segments of the finished recording already saved, so a retry never doubles them. */
   const savedSegments = useRef(new Set<number>())
   const [joinOpen, setJoinOpen] = useState(false)
+  /** Named drafts; null until something needs them. */
+  const [drafts, setDrafts] = useState<StoredDraft[] | null>(null)
+  const [draftsOpen, setDraftsOpen] = useState(false)
+  /** A reopened draft whose route is still to be compared with the saved one. */
+  const reopened = useRef<{ points: Coordinate[]; distanceKm?: number } | null>(null)
   const aroundCache = useRef(new AroundAreaCache())
   const aroundAbort = useRef<AbortController | null>(null)
   const [around, setAround] = useState<(AroundState & { point: Coordinate }) | null>(null)
@@ -435,6 +444,7 @@ export default function App() {
     const back = (event: Event) => {
       if (dialog) setDialog(null)
       else if (joinOpen) setJoinOpen(false)
+      else if (draftsOpen) setDraftsOpen(false)
       else if (riding) setRiding(null)
       else if (routeInfoOpen) setRouteInfoOpen(false)
       else if (layersOpen) setLayersOpen(false)
@@ -448,7 +458,7 @@ export default function App() {
     }
     window.addEventListener('overland:back', back)
     return () => window.removeEventListener('overland:back', back)
-  }, [dialog, joinOpen, riding, routeInfoOpen, layersOpen, choices, tools, expanded, planPanelOpen, tab])
+  }, [dialog, joinOpen, draftsOpen, riding, routeInfoOpen, layersOpen, choices, tools, expanded, planPanelOpen, tab])
   useEffect(() => {
     if (tab === 'plan' && routeState.key === routeKey && routeState.error) notify(routeState.error)
   }, [tab, routeState.key, routeState.error, routeKey, notify])
@@ -629,6 +639,82 @@ export default function App() {
       if (currentDocument.current === document)
         edit(withElevations(document.track, result.elevations, result.interpolatedPoints))
     })
+  /* -- Planner drafts ---------------------------------------------------- */
+
+  const plannedKm = routeKm.length > 1 ? routeKm[routeKm.length - 1] : undefined
+  const planDraft = (name = plan.name): PlanDraft => ({
+    name,
+    points: plan.points.map(({ lat, lon }) => ({ lat, lon })),
+    places: [],
+    profile: plan.profile,
+    permit: plan.permit,
+    distanceKm: plannedKm,
+  })
+  const openedDraft = drafts?.find((draft) => draft.id === plan.draftId)
+  const draftState = !openedDraft ? 'new' : samePlan(planDraft(), openedDraft.plan) ? 'saved' : 'changed'
+  const loadDrafts = useCallback(async () => {
+    const all = (await listDrafts('')).filter((draft) => draft.id !== CURRENT_DRAFT)
+    setDrafts(all)
+    return all
+  }, [])
+  // Needed as soon as a restored plan has to say whether it was changed.
+  useEffect(() => {
+    if (runtimeReady && planPanelOpen && plan.draftId && !drafts) void loadDrafts().catch(() => {})
+  }, [runtimeReady, planPanelOpen, plan.draftId, drafts, loadDrafts])
+  const askDraftName = (title: string, initial: string, label: string, exceptId: string | undefined, save: (name: string) => Promise<void>) =>
+    ask({
+      title,
+      initial,
+      label,
+      action: async (name) => {
+        if (draftNameTaken(await loadDrafts(), name, exceptId)) throw new Error('You already have a draft with this name.')
+        await save(name)
+        await loadDrafts()
+      },
+    })
+  const savePlanDraft = () => {
+    if (openedDraft) {
+      void run(async () => {
+        await saveDraft('', openedDraft.id, planDraft(openedDraft.plan.name))
+        await loadDrafts()
+        notify('Draft updated')
+      })
+      return
+    }
+    askDraftName('Save as draft', plan.name === 'New route' ? '' : plan.name, 'Save draft', undefined, async (name) => {
+      const id = newDraftId()
+      await saveDraft('', id, planDraft(name))
+      setPlan((current) => ({ ...current, name, draftId: id }))
+      notify('Draft saved')
+    })
+  }
+  const openDraft = (draft: StoredDraft) => {
+    const open = () => {
+      const { name, points, permit } = draft.plan
+      setPlan({ name, points, permit, profile: draft.plan.profile === 'custom' ? 'mixed' : draft.plan.profile, draftId: draft.id })
+      reopened.current = { points, distanceKm: draft.plan.distanceKm }
+      setDraftsOpen(false)
+      fit(points)
+    }
+    if (!plan.points.length || draftState === 'saved') {
+      open()
+      return
+    }
+    ask({
+      title: 'Replace current route?',
+      message: `“${draft.plan.name}” replaces the route you are planning, which has unsaved changes.`,
+      label: 'Open draft',
+      action: open,
+    })
+  }
+  useEffect(() => {
+    if (!reopened.current || !plannedKm) return
+    const { points, distanceKm } = reopened.current
+    reopened.current = null
+    const change = points === plan.points && describeRouteChange(distanceKm, plannedKm)
+    if (change) notify(change)
+  }, [plannedKm, plan.points, notify])
+
   const joinFile = (filename: string) =>
     void run(async () => {
       if (!document) return
@@ -1134,11 +1220,19 @@ export default function App() {
           onNew={() =>
             ask({
               title: 'Start a new route?',
-              message: 'This removes the current route controls.',
+              message: draftState === 'saved'
+                ? 'This removes the current route controls. Your draft is kept.'
+                : 'This removes the current route controls.',
               action: () => setPlan(emptyPlan()),
               label: 'New route',
             })
           }
+          draftState={draftState}
+          onSaveDraft={savePlanDraft}
+          onDrafts={() => void run(async () => {
+            await loadDrafts()
+            setDraftsOpen(true)
+          })}
         />
       )}
       {detailCoordinates && routeInfoOpen && (
@@ -1631,6 +1725,58 @@ export default function App() {
                   }
                 >
                   <Icon name="save" size={18} />
+                </button>
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
+      {draftsOpen && drafts && (
+        <div className="modal-backdrop">
+          <section className="modal" role="dialog" aria-modal="true" aria-label="Drafts">
+            <div className="section-heading">
+              <h2>Drafts</h2>
+              <button className="icon-button" aria-label="Close drafts" onClick={() => setDraftsOpen(false)}>
+                <Icon name="close" />
+              </button>
+            </div>
+            {!drafts.length && <p className="muted">No drafts yet. Save one to come back to it later.</p>}
+            {drafts.map((draft) => (
+              <div className="choice-row" key={draft.id}>
+                <button className="list-row" disabled={busy} onClick={() => openDraft(draft)}>
+                  <Icon name="mountain" />
+                  <span>
+                    {draft.plan.name}
+                    <small>{draftSummary(draft.plan)}</small>
+                  </span>
+                  <Icon name="arrow" />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={`Rename ${draft.plan.name}`}
+                  disabled={busy}
+                  onClick={() => askDraftName('Rename draft', draft.plan.name, 'Rename', draft.id, async (name) => {
+                    await saveDraft('', draft.id, { ...draft.plan, name })
+                    setPlan((current) => (current.draftId === draft.id ? { ...current, name } : current))
+                  })}
+                >
+                  <Icon name="edit" size={18} />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={`Delete ${draft.plan.name}`}
+                  disabled={busy}
+                  onClick={() => ask({
+                    title: 'Delete draft?',
+                    message: `Delete “${draft.plan.name}”? This cannot be undone.`,
+                    label: 'Delete draft',
+                    action: async () => {
+                      await deleteDraft('', draft.id)
+                      await loadDrafts()
+                    },
+                  })}
+                >
+                  <Icon name="trash" size={18} />
                 </button>
               </div>
             ))}

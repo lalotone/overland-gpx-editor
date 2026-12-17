@@ -46,6 +46,9 @@ src/
 │   ├── AroundPanel.tsx         Nearby water, huts and services around a route point
 │   ├── MapDrawer.tsx           Docked map drawer, tabs, metrics (Ride check, nearby)
 │   ├── mapIcons.tsx            Shared SVG icon set for panels and map pins
+│   ├── Dialog.tsx              Modal and the name prompt built on it
+│   ├── DraftsDialog.tsx        Planner draft list
+│   ├── usePlanDrafts.ts        Named drafts and autosave of the open plan
 │   ├── useRegionDownloads.ts   Pack polling and region download actions
 │   ├── SplashScreen.tsx        Generated topographic intro
 │   └── TrackCard.tsx           Library card with route thumbnail
@@ -54,6 +57,7 @@ src/
     ├── geo.ts                  Distance, elevation stats, smoothing, speed
     ├── gpx.ts                  Parsing and GPX 1.1 writing
     ├── edit.ts                 Trim, split, stages, simplify, smooth
+    ├── drafts.ts               Planner draft format, checks and client
     ├── elevation.ts            Batched DEM lookups
     ├── offline.ts              Runtime policy, status and pack client
     ├── offlineRegions.ts       Region downloads shared with the mobile UI
@@ -85,6 +89,7 @@ internal/server/
 ├── owner.go                    Opaque owner and operator marks on a request
 ├── spaces.go                   owners/<owner>/ directories behind os.Root
 ├── files.go                    Track library keyed by (owner, filename)
+├── drafts.go                   Unfinished planner routes, apart from the library
 ├── owner_cache.go              Per-owner response caches for private lookups
 ├── elevation.go                DEM proxy with upstream-sized chunking
 ├── elevation_tiles.go          Terrain-RGB tile reader, cache, interpolation
@@ -146,7 +151,8 @@ derives it from the account's random WebAuthn handle under a secret in
 username, account ID or handle reaches `internal/server`, and a data
 directory alone cannot be linked back to accounts. Without sign-in, and on
 the mobile host, everything belongs to `LocalOwner`. Private data lives under
-`DATA_DIR/owners/<owner>/` (`spaces.go`): `tracks/`, `packs/` manifests, a
+`DATA_DIR/owners/<owner>/` (`spaces.go`): `tracks/`, planner `drafts/`,
+`packs/` manifests, a
 `cache/` for place searches and exact elevation points, each behind that
 owner's own `os.Root`. Ownership comes from the location, not a field a
 handler could forget to filter on; removing an account is removing one
@@ -307,6 +313,9 @@ back in order. A point the service has no value for comes back `null`, never
 | `PUT` / `POST /gpx/{name}` | Write a track (atomic replace) |
 | `POST /upload` | Create-only multipart upload, field `file`; returns 409 when the caller already has that filename |
 | `DELETE /gpx/{name}` | Delete a track |
+| `GET /drafts` | The caller's planner drafts, newest first, as `{id, updatedAt, plan}` |
+| `PUT /drafts/{id}` | Create or replace a draft; the ID is 32 hex digits, or `current` for the autosaved plan. 1 MiB each, 200 per user |
+| `DELETE /drafts/{id}` | Delete a draft |
 | `GET /elevation?lat=&lon=&dataset=` | Single-point DEM lookup |
 | `POST /elevation/batch` | `{locations: "lat,lon\|lat,lon…", dataset}` — chunked and stitched |
 | `POST /elevation/prefetch` | `{bbox: [s,w,n,e]}` — warm the tile cache for an area, in the background |

@@ -95,6 +95,10 @@ Two rules it is worth repeating here:
   Deriving the filename from `<name>` forks a second file on every save, and
   tracks that share a `<name>` (four of the sample library are "Created Track")
   collapse onto one filename, silently overwriting each other.
+- **Drafts are plans, not tracks.** They store control points and choices, never
+  routed geometry or elevation, and never appear in the library. The autosaved
+  plan goes to the backend; browser storage is used only when there is none,
+  because everyone who signs in on that browser shares it.
 - **Opening a local file is not permission to replace a library file.**
   `POST /upload` is create-only and returns 409 when the filename exists;
   explicit saves through `/gpx/{filename}` keep their replace semantics.

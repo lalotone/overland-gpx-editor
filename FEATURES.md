@@ -83,6 +83,19 @@ Applies to any loaded track, with undo:
   the session and persistently by the Go service. The provider is
   runtime-configurable with `NOMINATIM_URL`.
 
+### Drafts
+
+- **Save as draft** keeps an unfinished plan under a name, out of the track
+  library. Drafts can be reopened, updated, renamed and deleted, on desktop and
+  Android. Each app keeps its own; they do not sync.
+- A draft holds the points, marked places, profile and access choice, not the
+  line. Reopening one calculates the route again and says so when its length has
+  changed. An uploaded routing profile is not kept; the draft reopens with Dirt.
+- **The open plan is autosaved** and waits behind **Continue planning** after a
+  reload. It is stored with the account, or in the browser when there is no
+  backend. Only one is kept, so with two planner tabs the last change wins.
+- Saving a plan as a track does not delete its draft.
+
 ## Surface
 
 - **What the route is actually made of**, read from Broom's route-aligned OSM

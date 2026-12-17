@@ -12,6 +12,7 @@ import (
 // Private data is laid out by owner under the data directory:
 //
 //	<data>/owners/<owner>/tracks/*.gpx     the GPX library
+//	<data>/owners/<owner>/drafts/<id>.json unfinished planner routes
 //	<data>/owners/<owner>/packs/<id>.json  trip-pack manifests
 //	<data>/owners/<owner>/cache/           owner-scoped provider responses
 //	<data>/owners/<owner>/tmp/             staging for atomic writes
@@ -23,12 +24,13 @@ import (
 const (
 	ownersDir       = "owners"
 	ownerTracksDir  = "tracks"
+	ownerDraftsDir  = "drafts"
 	ownerPacksDir   = "packs"
 	ownerCacheDir   = "cache"
 	ownerTmpDir     = "tmp"
 	ownerDirMode    = 0o700
 	dataDirMode     = 0o700
-	ownerSubdirList = ownerTracksDir + "," + ownerPacksDir + "," + ownerCacheDir + "," + ownerTmpDir
+	ownerSubdirList = ownerTracksDir + "," + ownerDraftsDir + "," + ownerPacksDir + "," + ownerCacheDir + "," + ownerTmpDir
 )
 
 // ownerSpaces hands out rooted views of owner directories. Roots are opened
@@ -150,7 +152,7 @@ func OpenOwnerTracks(dataDir string, owner Owner) (*os.Root, error) {
 	return spaces.openSub(owner, ownerTracksDir)
 }
 
-// RemoveOwner deletes everything an owner has under dataDir: tracks, pack
+// RemoveOwner deletes everything an owner has under dataDir: tracks, drafts, pack
 // manifests and owner-scoped cache entries. Shared cache objects their packs
 // pinned stay pinned until the server next starts and finds no manifest
 // referring to them; stop the server first, or restart it afterwards. It

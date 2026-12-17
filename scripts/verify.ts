@@ -30,6 +30,7 @@ const { classifySurface, summarizeSurface } = await import('../src/lib/surface')
 const { annotateTrack, annotateTrackSurface, segmentSurfaces } = await import('../src/lib/trackSurface')
 const { accessReport, classifyAccess, locateSegmentRoads } = await import('../src/lib/access')
 const { summarizeRoughness } = await import('../src/lib/roughness')
+const { decodePlanDraft, describeRouteChange, draftNameTaken, samePlan } = await import('../src/lib/drafts')
 const {
   advanceFollow, followRoute, initialFollow, matchRoute, nextStop, rideSegments, rideTotals, routeAhead,
 } = await import('../src/lib/ride')
@@ -2131,6 +2132,29 @@ console.log(`\nSurface checks\n${'='.repeat(78)}`)
   const [parsed] = parseGPX(buildGPX({ name: 'Ride', coordinates: segments[0], waypoints: [] }))
   check('a recording survives GPX with its times',
     parsed.coordinates.length === 3 && Date.parse(parsed.coordinates[2].time!) === 1_120_000 && parsed.elevations[1] === null)
+
+  console.log('\nPlanner drafts')
+  const plan = decodePlanDraft({
+    name: 'Teruel', points: [{ lat: 40, lon: -1, elevation: 900 }, { lat: 41, lon: -1 }],
+    places: [{ lat: 40.5, lon: -1, name: 'Fuente', sym: 'Drinking Water', extra: 1 }],
+    profile: 'trail', permit: true, distanceKm: 120,
+  })!
+  check('a draft keeps the plan and none of the calculated route',
+    JSON.stringify(plan.points) === '[{"lat":40,"lon":-1},{"lat":41,"lon":-1}]' &&
+    JSON.stringify(plan.places) === '[{"lat":40.5,"lon":-1,"name":"Fuente","sym":"Drinking Water"}]' && plan.permit)
+  check('a draft with one bad point is refused whole',
+    decodePlanDraft({ points: [{ lat: 40, lon: -1 }, { lat: 91, lon: 0 }] }) === null &&
+    decodePlanDraft({ points: 'x' }) === null && decodePlanDraft(null) === null)
+  check('an unknown profile falls back, and access is never assumed',
+    decodePlanDraft({ points: [], profile: 'hover' })?.profile === 'mixed' && decodePlanDraft({ points: [], permit: 1 })?.permit === false)
+  check('renaming is not a change of plan; moving a point is',
+    samePlan(plan, JSON.parse(JSON.stringify({ ...plan, name: 'Other', distanceKm: 1 }))) &&
+    !samePlan(plan, { ...plan, points: [{ lat: 40, lon: -1 }, { lat: 41, lon: -1.1 }] }))
+  check('only a real change of length is mentioned',
+    describeRouteChange(120, 121) === null && describeRouteChange(undefined, 5) === null && describeRouteChange(120, 124) !== null)
+  const stored = [{ id: 'a', updatedAt: '', plan }]
+  check('draft names are unique, ignoring case, except for the draft itself',
+    draftNameTaken(stored, ' teruel ') && !draftNameTaken(stored, 'Teruel', 'a'))
 }
 
 console.log(`\n${'='.repeat(78)}`)

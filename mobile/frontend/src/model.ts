@@ -11,6 +11,8 @@ export interface Plan {
   points: Coordinate[]
   profile: RoutingProfile
   permit: boolean
+  /** The named draft this plan was opened from or saved to. */
+  draftId?: string
 }
 export interface Document {
   track: Track
@@ -118,7 +120,8 @@ export function decodeDraft(raw: unknown): Draft | null {
     value.plan.points.length > 100 ||
     !['road', 'mixed', 'trail', 'enduro'].includes(value.plan.profile) ||
     typeof value.plan.name !== 'string' ||
-    typeof value.plan.permit !== 'boolean'
+    typeof value.plan.permit !== 'boolean' ||
+    !['undefined', 'string'].includes(typeof value.plan.draftId)
   )
     return null
   if (!['explore', 'plan', 'library', 'offline'].includes(value.tab)) return null

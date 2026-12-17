@@ -50,6 +50,9 @@ export default function PlanPanel({
   onSave,
   onShare,
   onNew,
+  draftState,
+  onSaveDraft,
+  onDrafts,
 }: {
   plan: Plan
   onChange: (plan: Plan) => void
@@ -59,6 +62,10 @@ export default function PlanPanel({
   onSave: () => void
   onShare: () => void
   onNew: () => void
+  /** Whether the plan is new, changed since its draft was saved, or the same. */
+  draftState: 'new' | 'changed' | 'saved'
+  onSaveDraft: () => void
+  onDrafts: () => void
 }) {
   return (
     <section className="bottom-sheet plan-panel" aria-label="Route points">
@@ -120,6 +127,18 @@ export default function PlanPanel({
           <button className="secondary" disabled={!ready || busy} onClick={onShare}>
             <Icon name="share" size={18} />
             Share
+          </button>
+        </div>
+        <div className="button-pair">
+          <button
+            className="text-button"
+            disabled={!plan.points.length || busy || draftState === 'saved'}
+            onClick={onSaveDraft}
+          >
+            {draftState === 'saved' ? 'Draft saved' : draftState === 'changed' ? 'Update draft' : 'Save as draft'}
+          </button>
+          <button className="text-button" disabled={busy} onClick={onDrafts}>
+            Drafts
           </button>
         </div>
         {!!plan.points.length && (

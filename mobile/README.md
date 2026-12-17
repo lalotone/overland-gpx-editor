@@ -32,6 +32,8 @@ continues to use its existing entry point.
   Road/Dirt/Trail/Enduro profiles and save/share actions; only the point list
   scrolls. Drag numbered map controls to adjust the route. An info button opens
   distance, elevation and moving-time details over the map.
+  **Save as draft** keeps the plan under a name outside the library; **Drafts**
+  reopens, renames or deletes them.
 - **Ride mode** (the arrow on the map) follows the planned route or opened
   track: distance and climb left, speed, next fuel and water, and an off-route
   alert by banner, vibration and tone. The map stays centred on you until you

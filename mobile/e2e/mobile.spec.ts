@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test'
 const fixture = `<?xml version="1.0"?><gpx version="1.1"><wpt lat="42.01" lon="1.01"><name>Water</name><sym>Drinking Water</sym></wpt><trk><name>Created Track</name><trkseg>${Array.from({ length: 10 }, (_, i) => `<trkpt lat="${42 + i / 100}" lon="${1 + i / 100}"><ele>${400 + i * 10}</ele><time>2026-09-23T08:00:0${i}Z</time></trkpt>`).join('')}</trkseg></trk></gpx>`
 
 async function setup(page: Page) {
+  const drafts = new Map<string, Record<string, unknown>>()
   let draft: unknown = null
   const writes: { url: string; body: string | null }[] = []
   const routes: { profile: string; accessPermit: boolean }[] = []
@@ -41,6 +42,14 @@ async function setup(page: Page) {
       return json(draft)
     }
     if (url.pathname === '/files') return json({ files: ['original-filename.gpx'] })
+    if (url.pathname === '/drafts')
+      return json({ drafts: [...drafts].map(([id, plan]) => ({ id, updatedAt: '2026-05-01T10:00:00Z', plan })) })
+    if (url.pathname.startsWith('/drafts/')) {
+      const id = url.pathname.split('/').pop()!
+      if (route.request().method() === 'PUT') drafts.set(id, route.request().postDataJSON())
+      else drafts.delete(id)
+      return route.fulfill({ status: 204 })
+    }
     if (url.pathname.startsWith('/gpx/') && route.request().method() === 'GET')
       return route.fulfill({ contentType: 'application/gpx+xml', body: fixture })
     if (url.pathname.startsWith('/gpx/') || url.pathname === '/upload') {
@@ -79,7 +88,7 @@ async function setup(page: Page) {
     if (url.host !== '127.0.0.1:4174') return route.abort()
     return route.continue()
   })
-  return { writes, routes, draft: () => draft }
+  return { writes, routes, drafts, draft: () => draft }
 }
 
 async function incomingInbox(page: Page) {
@@ -618,6 +627,58 @@ test('planner uses centre controls, riding profiles and explicit permits', async
   await expect.poll(() => state.writes.length).toBe(1)
   expect(state.writes[0].url).toBe('/upload')
   expect(state.writes[0].body).not.toContain('<ele>350.00</ele>')
+})
+
+test('plans can be kept as named drafts, reopened, renamed and deleted', async ({ page }) => {
+  test.slow()
+  const state = await setup(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Plan', exact: true }).click()
+  await page.getByRole('button', { name: 'Start route here' }).click()
+  await page.getByRole('button', { name: 'Add next point here' }).click()
+  await page.getByRole('button', { name: 'Show route points' }).click()
+  await page.getByRole('button', { name: 'Enduro', exact: true }).click()
+  await page.getByRole('button', { name: 'Save as draft' }).click()
+  await page.getByRole('textbox', { name: 'Save as draft' }).fill('Pirineos')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByRole('button', { name: 'Draft saved', exact: true })).toBeDisabled()
+  expect([...state.drafts.values()]).toMatchObject([{ name: 'Pirineos', profile: 'enduro', points: [{}, {}] }])
+  expect(state.writes).toHaveLength(0)
+
+  // The draft is updated in place, and survives a restart with its link.
+  await page.getByRole('button', { name: 'Trail', exact: true }).click()
+  await page.getByRole('button', { name: 'Update draft' }).click()
+  await expect(page.getByRole('button', { name: 'Draft saved', exact: true })).toBeVisible()
+  expect([...state.drafts.values()]).toMatchObject([{ name: 'Pirineos', profile: 'trail' }])
+  await expect.poll(() => (state.draft() as { plan?: { draftId?: string } } | null)?.plan?.draftId).toBe([...state.drafts.keys()][0])
+  await page.reload()
+  await page.getByRole('button', { name: 'Show route points' }).click()
+  await expect(page.getByRole('button', { name: 'Draft saved', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await page.getByRole('button', { name: 'New route', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Your draft is kept')
+  await page.getByRole('dialog').getByRole('button', { name: 'New route' }).click()
+  await expect(page.getByRole('button', { name: 'Remove point 1' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Drafts', exact: true }).click()
+  const list = page.getByRole('dialog', { name: 'Drafts' })
+  await list.getByRole('button', { name: 'Rename Pirineos' }).click()
+  await page.getByRole('textbox', { name: 'Rename draft' }).fill('Pirineos 2')
+  await page.getByRole('dialog', { name: 'Rename draft' }).getByRole('button', { name: 'Rename' }).click()
+  await list.getByRole('button', { name: /^Pirineos 2/ }).click()
+  await expect(list).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Remove point 2' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Trail', exact: true })).toHaveClass(/selected/)
+
+  await page.getByRole('button', { name: 'Undo point' }).click()
+  await page.getByRole('button', { name: 'Drafts', exact: true }).click()
+  await list.getByRole('button', { name: /^Pirineos 2/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Replace current route?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await list.getByRole('button', { name: 'Delete Pirineos 2' }).click()
+  await page.getByRole('dialog', { name: 'Delete draft?' }).getByRole('button', { name: 'Delete draft' }).click()
+  await expect(list).toContainText('No drafts yet')
+  expect(state.drafts.size).toBe(0)
 })
 
 test('route details show distance-weighted surfaces including unknown sections', async ({ page }) => {

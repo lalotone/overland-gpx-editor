@@ -1590,39 +1590,6 @@ html.dark .elev-api-banner svg {
   flex-wrap: wrap;
 }
 
-.save-input-group {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.save-input-group input {
-  padding: 8px 14px;
-  font-size: 0.875rem;
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  width: 180px;
-  transition: border-color var(--transition), box-shadow var(--transition);
-}
-
-.save-input-group input::placeholder {
-  color: var(--text-muted);
-}
-
-.save-input-group input:focus {
-  outline: none;
-  border-color: var(--gradient-start);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
-  background: var(--bg-secondary);
-}
-
-.save-input-group input:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
 /* Map container */
 
 /* The map fills whatever is left. It must be allowed to shrink: a hard floor
@@ -2472,15 +2439,6 @@ html.dark .loading-overlay {
 @media (max-width: 480px) {
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .save-input-group {
-    flex-direction: column;
-    width: 100%;
-  }
-
-  .save-input-group input {
-    width: 100%;
   }
 }
 

@@ -95,6 +95,9 @@ func (s *Server) routes() http.Handler {
 	t.post("/gpx/{filename}", ownerRoute, s.handleSaveFile)
 	t.delete("/gpx/{filename}", ownerRoute, s.handleDeleteFile)
 	t.post("/upload", ownerRoute, s.handleUpload)
+	t.get("/drafts", ownerRoute, s.handleListDrafts)
+	t.put("/drafts/{id}", ownerRoute, s.handleSaveDraft)
+	t.delete("/drafts/{id}", ownerRoute, s.handleDeleteDraft)
 	// Elevation lookups name the exact points of the caller's track, so the
 	// API-backed cache is owner-scoped; terrain tiles are shared.
 	t.get("/elevation", ownerRoute, s.protectOutboundResource(s.handleElevation))

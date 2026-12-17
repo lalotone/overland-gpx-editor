@@ -329,7 +329,7 @@ named only on the enrollment page, once the server has accepted the link.
 | `user revoke <name> <id>` | Remove one passkey by ID prefix and end that account's sessions |
 | `user update <name>` | `--rename NEW`, `--disable` or `--enable` |
 | `user logout <name>` | End every session of that account |
-| `user delete <name>` | Remove the account, its passkeys, sessions, tracks and trip packs (`--keep-data` leaves the files) |
+| `user delete <name>` | Remove the account, its passkeys, sessions, tracks, drafts and trip packs (`--keep-data` leaves the files) |
 
 Each account has its own library, trip packs and search cache; nobody sees
 anyone else's. Server-wide settings — the offline mode, which routing region
@@ -401,7 +401,7 @@ bundle at build time.
 | `AUTH_DB` | backend | `$XDG_CONFIG_HOME/overland/accounts.db` | Passkey account database shared by `serve --auth` and `user`; `owner.key` is created beside it |
 | `AUTH_OPERATORS` | backend | *(empty)* | Comma-separated accounts allowed to change server-wide state with `AUTH`: offline mode, routing regions, the shared cache |
 | `BEHIND_PROXY` | backend | `off` | The server runs behind a reverse proxy; withdraws implicit loopback trust, so management needs `OFFLINE_ADMIN_TOKEN` and the relay needs `ALLOWED_ORIGINS` |
-| `DATA_DIR` | backend | `$XDG_DATA_HOME/overland` (`~/.local/share/overland`) | Private data: each owner's tracks, trip packs and search cache under `owners/` |
+| `DATA_DIR` | backend | `$XDG_DATA_HOME/overland` (`~/.local/share/overland`) | Private data: each owner's tracks, drafts, trip packs and search cache under `owners/` |
 | `NOMINATIM_URL` | backend | `https://nominatim.openstreetmap.org` | Nominatim-compatible place-search service exposed through runtime config |
 | `ALLOWED_ORIGINS` | backend | *(empty)* | Comma-separated exact browser origins allowed to call the API |
 | `OFFLINE_CACHE_DIR` | backend | `$XDG_CACHE_HOME/overland/responses` | Persistent provider cache; an explicitly empty value disables persistence |

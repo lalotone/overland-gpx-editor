@@ -143,6 +143,7 @@ type Server struct {
 	dataDir      string
 	spaces       *ownerSpaces
 	library      *library
+	drafts       *draftStore
 	requireOwner bool
 	routeClasses map[string]routeClass
 	elevation    *elevationProxy
@@ -350,6 +351,7 @@ func New(cfg Config) (*Server, error) {
 		dataDir:               cfg.DataDir,
 		spaces:                spaces,
 		library:               &library{spaces: spaces},
+		drafts:                &draftStore{spaces: spaces},
 		requireOwner:          cfg.RequireOwner,
 		ownerDownloadMaxBytes: cfg.OwnerDownloadMaxBytes,
 		modes:                 modes,

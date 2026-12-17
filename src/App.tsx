@@ -60,6 +60,11 @@ import {
 import { DEFAULT_NOMINATIM_API, searchPlaces } from './lib/geocoding'
 import type { PlaceResult } from './lib/geocoding'
 import { summarizeRoughness } from './lib/roughness'
+import { describeRouteChange, draftNameTaken, samePlan } from './lib/drafts'
+import type { PlanDraft, StoredDraft } from './lib/drafts'
+import { usePlanDrafts } from './components/usePlanDrafts'
+import { NameDialog } from './components/Dialog'
+import DraftsDialog from './components/DraftsDialog'
 import { buildGPX, fromGpxFilename, parseGPX, toGpxFilename } from './lib/gpx'
 import {
   boundingBoxSpanKm,
@@ -703,7 +708,6 @@ function App() {
   const [dragOver, setDragOver] = useState(false)
   const [savedFiles, setSavedFiles] = useState<TrackPreview[]>([])
   const [trackFilter, setTrackFilter] = useState('')
-  const [saveFileName, setSaveFileName] = useState('')
   const [elevationCollapsed, setElevationCollapsed] = useState(true)
   const [hoveredBar, setHoveredBar] = useState<number | null>(null)
   const [activeCoordIndex, setActiveCoordIndex] = useState<number | null>(null)
@@ -751,6 +755,14 @@ function App() {
   /* -- Creation ----------------------------------------------------- */
 
   const [creationWaypoints, setCreationWaypoints] = useState<Waypoint[]>([])
+  /** What the plan is called once it has been saved as a draft. */
+  const [creationName, setCreationName] = useState('')
+  const [creationDraftId, setCreationDraftId] = useState<string>()
+  const [creationDialog, setCreationDialog] = useState<
+    { kind: 'save' | 'draft' | 'drafts' } | { kind: 'rename'; draft: StoredDraft } | null
+  >(null)
+  /** A reopened draft whose route is still to be compared with the saved one. */
+  const reopenedRef = useRef<{ waypoints: Waypoint[]; distanceKm?: number } | null>(null)
   const [routedCoordinates, setRoutedCoordinates] = useState<Coordinate[]>([])
   const [routedDuration, setRoutedDuration] = useState<number | null>(null)
   const [routedEngine, setRoutedEngine] = useState<string | null>(null)
@@ -2226,36 +2238,10 @@ function App() {
     [creationCoordinates, creationPins],
   )
 
-  const handleSaveCreation = useCallback(async () => {
-    const name = saveFileName.trim()
-    if (!name) { notify('Please enter a track name', 'error'); return }
-
-    const filename = toGpxFilename(name)
-    if (savedFiles.some(f => f.filename.toLowerCase() === filename)) {
-      notify('A track with this name already exists', 'error')
-      return
-    }
-
-    try {
-      const res = await fetch(`${API_BASE}/gpx/${encodeURIComponent(filename)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/gpx+xml' },
-        body: creationGpx(name),
-      })
-      if (!res.ok) throw new Error(`Server returned ${res.status}`)
-      notify(`Saved as ${filename}`, 'success')
-      setSaveFileName('')
-      loadSavedFiles()
-      setViewMode('welcome')
-    } catch (err) {
-      notify(`Error saving track: ${(err as Error).message}`, 'error')
-    }
-  }, [saveFileName, savedFiles, creationGpx, loadSavedFiles, notify])
-
   const downloadCreation = useCallback(() => {
-    const name = saveFileName.trim() || 'Created Track'
+    const name = creationName || 'Created Track'
     downloadGpx(creationGpx(name), toGpxFilename(name))
-  }, [saveFileName, creationGpx, downloadGpx])
+  }, [creationName, creationGpx, downloadGpx])
 
   /** Wipe the route back to an empty map, staying on the planner. */
   const clearCreation = useCallback(() => {
@@ -2266,7 +2252,8 @@ function App() {
     setWaypointMode(false)
     clearRouteDerived()
     closeAround()
-    setSaveFileName('')
+    setCreationName('')
+    setCreationDraftId(undefined)
   }, [clearRouteDerived, closeAround])
 
   const resetCreation = useCallback(() => {
@@ -2278,6 +2265,8 @@ function App() {
     clearRouteDerived()
     setCreationPois({ fuel: [], water: [], camp: [] })
     setCreationPoiCache({})
+    setCreationName('')
+    setCreationDraftId(undefined)
     closeAround()
     setPlaceCache(undefined)
     // Otherwise the next track starts with the panels hidden and no hint why.
@@ -2297,6 +2286,127 @@ function App() {
       }
       map.fitBounds(L.latLngBounds(points.map(point => [point.lat, point.lon])), { padding: [40, 40] })
     }, 100)
+  }
+
+  /* -- Creation: saving and drafts ----------------------------------- */
+
+  const creationPlan = useMemo<PlanDraft | null>(
+    () =>
+      creationWaypoints.length === 0 && creationPins.length === 0
+        ? null
+        : {
+            name: creationName,
+            points: creationWaypoints.map(({ lat, lon }) => ({ lat, lon })),
+            places: creationPins,
+            profile: routingProfile,
+            permit: accessPermit,
+            distanceKm: routedCoordinates.length > 1 ? creationDistance : undefined,
+            draftId: creationDraftId,
+          },
+    [accessPermit, creationDistance, creationDraftId, creationName, creationPins, creationWaypoints, routedCoordinates, routingProfile],
+  )
+
+  const loadPlan = (plan: PlanDraft, draftId: string | undefined) => {
+    const waypoints = plan.points.map(point => ({ ...point, id: ++routePointIDRef.current }))
+    routeSeqRef.current++
+    clearRouteDerived()
+    closeAround()
+    setWaypointMode(false)
+    setCreationWaypoints(waypoints)
+    setCreationPins(plan.places)
+    setAccessPermit(plan.permit)
+    // An uploaded profile only lives as long as its session.
+    setRoutingProfile(plan.profile === 'custom' ? 'mixed' : plan.profile)
+    if (plan.profile === 'custom') {
+      notify('This plan used an uploaded routing profile, which is not kept. It now uses Dirt.')
+    }
+    setCreationName(plan.name)
+    setCreationDraftId(draftId)
+    reopenedRef.current = { waypoints, distanceKm: plan.distanceKm }
+  }
+
+  const planDrafts = usePlanDrafts(
+    API_BASE,
+    creationPlan,
+    plan => loadPlan(plan, plan.draftId),
+    message => notify(message, 'error'),
+  )
+  const openedDraft = planDrafts.drafts.find(draft => draft.id === creationDraftId)
+  const planMatchesDraft = !!creationPlan && !!openedDraft && samePlan(creationPlan, openedDraft.plan)
+
+  useEffect(() => {
+    const reopened = reopenedRef.current
+    if (!reopened || routedCoordinates.length < 2) return
+    reopenedRef.current = null
+    if (reopened.waypoints !== creationWaypoints) return
+    const change = describeRouteChange(reopened.distanceKm, creationDistance)
+    if (change) notify(change)
+  }, [creationDistance, creationWaypoints, notify, routedCoordinates])
+
+  const enterPlanner = () => {
+    setViewMode('creation')
+    fitMcpPoints(creationWaypoints)
+  }
+
+  const openDraft = (draft: StoredDraft) => {
+    if (creationPlan && !planMatchesDraft && !confirm(`Replace the plan you are working on with “${draft.plan.name}”?`)) return
+    loadPlan(draft.plan, draft.id)
+    setCreationDialog(null)
+    setViewMode('creation')
+    fitMcpPoints(draft.plan.points)
+  }
+
+  const deletePlanDraft = async (draft: StoredDraft) => {
+    if (!confirm(`Delete the draft “${draft.plan.name}”?`)) return
+    try {
+      await planDrafts.remove(draft.id)
+    } catch (err) {
+      notify((err as Error).message, 'error')
+    }
+  }
+
+  const saveNamedDraft = async (name: string) => {
+    if (!creationPlan) return
+    if (draftNameTaken(planDrafts.drafts, name)) throw new Error('You already have a draft with this name.')
+    const id = await planDrafts.save({ ...creationPlan, name })
+    setCreationName(name)
+    setCreationDraftId(id)
+    setCreationDialog(null)
+    notify(`Draft “${name}” saved`, 'success')
+  }
+
+  /** An open draft is updated in place; anything else asks for a name. */
+  const saveCurrentDraft = async () => {
+    if (!creationPlan || !openedDraft) { setCreationDialog({ kind: 'draft' }); return }
+    try {
+      await planDrafts.save(creationPlan, openedDraft.id)
+      notify(`Draft “${openedDraft.plan.name}” updated`, 'success')
+    } catch (err) {
+      notify((err as Error).message, 'error')
+    }
+  }
+
+  const renamePlanDraft = async (draft: StoredDraft, name: string) => {
+    if (draftNameTaken(planDrafts.drafts, name, draft.id)) throw new Error('You already have a draft with this name.')
+    await planDrafts.save({ ...draft.plan, name }, draft.id)
+    if (draft.id === creationDraftId) setCreationName(name)
+    setCreationDialog({ kind: 'drafts' })
+  }
+
+  const saveCreation = async (name: string) => {
+    const filename = toGpxFilename(name)
+    if (savedFiles.some(f => f.filename.toLowerCase() === filename.toLowerCase())) {
+      throw new Error('A track with this name already exists.')
+    }
+    const res = await fetch(`${API_BASE}/gpx/${encodeURIComponent(filename)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/gpx+xml' },
+      body: creationGpx(name),
+    })
+    if (!res.ok) throw new Error(`Could not save the track. The server returned ${res.status}.`)
+    notify(`Saved as ${filename}`, 'success')
+    setCreationDialog(null)
+    resetCreation()
   }
 
   async function handleMcpCommand(command: McpCommand): Promise<unknown> {
@@ -2689,6 +2799,47 @@ function App() {
         </div>
       )}
 
+      {creationDialog?.kind === 'save' && (
+        <NameDialog
+          title="Save track"
+          label="Track name"
+          initial={creationName}
+          submitLabel="Save"
+          onSubmit={saveCreation}
+          onClose={() => setCreationDialog(null)}
+        />
+      )}
+      {creationDialog?.kind === 'draft' && (
+        <NameDialog
+          title="Save as draft"
+          label="Draft name"
+          initial={creationName}
+          submitLabel="Save draft"
+          note="Drafts stay out of your library until you save them as a track."
+          onSubmit={saveNamedDraft}
+          onClose={() => setCreationDialog(null)}
+        />
+      )}
+      {creationDialog?.kind === 'rename' && (
+        <NameDialog
+          title="Rename draft"
+          label="Draft name"
+          initial={creationDialog.draft.plan.name}
+          submitLabel="Rename"
+          onSubmit={name => renamePlanDraft(creationDialog.draft, name)}
+          onClose={() => setCreationDialog({ kind: 'drafts' })}
+        />
+      )}
+      {creationDialog?.kind === 'drafts' && (
+        <DraftsDialog
+          drafts={planDrafts.drafts}
+          onOpen={openDraft}
+          onRename={draft => setCreationDialog({ kind: 'rename', draft })}
+          onDelete={draft => void deletePlanDraft(draft)}
+          onClose={() => setCreationDialog(null)}
+        />
+      )}
+
       {/* ===================== WELCOME ============================= */}
       {viewMode === 'welcome' && (
         <div className="welcome-screen">
@@ -2715,12 +2866,18 @@ function App() {
                   </svg>
                   Explore map
                 </button>
-                <button className="btn btn-primary" onClick={() => setViewMode('creation')}>
+                <button className="btn btn-primary" onClick={enterPlanner}>
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
                     <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
                   </svg>
-                  Plan a route
+                  {creationPlan ? 'Continue planning' : 'Plan a route'}
                 </button>
+                {planDrafts.drafts.length > 0 && (
+                  <button className="btn btn-ghost" onClick={() => setCreationDialog({ kind: 'drafts' })}>
+                    Drafts
+                    <span className="badge">{planDrafts.drafts.length}</span>
+                  </button>
+                )}
                 <button className="btn btn-ghost" onClick={() => setViewMode('upload')}>
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
                     <path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z" />
@@ -3131,22 +3288,31 @@ function App() {
                   </svg>
                   Download
                 </button>
-                <div className="save-input-group">
-                  <input
-                    type="text"
-                    placeholder="Track name"
-                    value={saveFileName}
-                    onChange={e => setSaveFileName(e.target.value)}
-                    disabled={creationCoordinates.length < 2}
-                  />
-                  <button
-                    className="btn btn-success"
-                    onClick={handleSaveCreation}
-                    disabled={creationCoordinates.length < 2 || !saveFileName.trim()}
-                  >
-                    Save
-                  </button>
-                </div>
+                <button
+                  className="btn btn-success"
+                  onClick={() => setCreationDialog({ kind: 'save' })}
+                  disabled={creationCoordinates.length < 2}
+                >
+                  Save
+                </button>
+                {planDrafts.available && (
+                  <>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void saveCurrentDraft()}
+                      disabled={!creationPlan || planMatchesDraft}
+                      title={openedDraft
+                        ? `Update the draft “${openedDraft.plan.name}”`
+                        : 'Keep this plan to finish later, without adding it to your library'}
+                    >
+                      {planMatchesDraft ? 'Draft saved' : openedDraft ? 'Update draft' : 'Save as draft'}
+                    </button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setCreationDialog({ kind: 'drafts' })}>
+                      Drafts
+                      {planDrafts.drafts.length > 0 && <span className="badge">{planDrafts.drafts.length}</span>}
+                    </button>
+                  </>
+                )}
                 <button
                   className="btn btn-ghost btn-sm"
                   onClick={clearCreation}
@@ -3158,11 +3324,11 @@ function App() {
                   </svg>
                   Clear
                 </button>
-                <button className="btn btn-danger btn-sm" onClick={resetCreation} title="Leave the planner">
+                <button className={`btn btn-sm ${planMatchesDraft || !creationPlan ? 'btn-ghost' : 'btn-danger'}`} onClick={resetCreation} title={planMatchesDraft || !creationPlan ? 'Leave the planner' : 'Leave the planner and drop unsaved changes'}>
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
                     <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
                   </svg>
-                  Discard
+                  {planMatchesDraft || !creationPlan ? 'Close' : 'Discard'}
                 </button>
                 {offlineModeAction}
                 <ThemeToggle theme={theme} onToggle={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))} inline />

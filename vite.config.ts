@@ -8,6 +8,7 @@ const API_PATHS = [
   '/files',
   '/gpx',
   '/upload',
+  '/drafts',
   '/elevation',
   '/config',
   '/map',

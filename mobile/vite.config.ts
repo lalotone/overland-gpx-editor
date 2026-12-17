@@ -16,6 +16,7 @@ export default defineConfig({
         '/files',
         '/gpx',
         '/upload',
+        '/drafts',
         '/routing',
         '/offline',
         '/map',
